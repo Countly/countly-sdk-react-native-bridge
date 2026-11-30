@@ -34,13 +34,21 @@ jobs:
         id: compare
         run: |
           git worktree add "$RUNNER_TEMP/base" HEAD^1
+          # A base without a lockfile installs with npm install.
+          install() {
+            if [ -f package-lock.json ] || [ -f npm-shrinkwrap.json ]; then
+              npm ci --ignore-scripts --no-audit --no-fund
+            else
+              npm install --ignore-scripts --no-audit --no-fund
+            fi
+          }
           for side in base head; do
             tree="$GITHUB_WORKSPACE"
             if [ "$side" = base ]; then
               tree="$RUNNER_TEMP/base"
             fi
             cp .github/scripts/public_api_dump.cjs "$tree/public-api-dump.cjs"
-            (cd "$tree" && npm ci --ignore-scripts --no-audit --no-fund \
+            (cd "$tree" && install \
               && PUBLIC_API_OUT="$RUNNER_TEMP/$side.txt" npx jest --coverage=false --testRegex 'public-api-dump\.cjs$')
           done
           LC_ALL=C comm -23 "$RUNNER_TEMP/base.txt" "$RUNNER_TEMP/head.txt" | sed 's/^/Removed or changed: /' > "$RUNNER_TEMP/breaking.txt"
