@@ -416,7 +416,7 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     NSString *deviceID = [self textOrNil:json[@"deviceID"]];
     config.appKey = appkey;
     config.host = serverurl;
-    config.enrollABOnRCDownload = true;
+    config.alwaysUsePOST = YES;
 
     if (deviceID != nil) {
         if ([deviceID isEqual:@"TemporaryDeviceID"]) {
@@ -694,6 +694,9 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     }
     if ([json[@"enableRemoteConfigValueCaching"] boolValue]) {
         config.enableRemoteConfigValueCaching = YES;
+    }
+    if ([json[@"enrollABOnRCDownload"] boolValue]) {
+        config.enrollABOnRCDownload = YES;
     }
     if ([json[@"remoteConfigGlobalCallback"] boolValue]) {
         [config remoteConfigRegisterGlobalCallback:^(CLYRequestResult response, NSError *error, BOOL fullValueUpdate, NSDictionary<NSString *, CountlyRCData *> *downloadedValues) {
@@ -1051,21 +1054,6 @@ RCT_EXPORT_METHOD(changeDeviceId : (NSArray *)arguments) {
         } else {
             [Countly.sharedInstance changeDeviceIDWithoutMerge:newDeviceID];
         }
-    });
-}
-
-RCT_EXPORT_METHOD(setHttpPostForced : (NSArray *)arguments) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NSString *isPost = [arguments objectAtIndex:0];
-      if (config == nil) {
-          config = CountlyConfig.new;
-      }
-
-      if ([isPost isEqual:@"1"]) {
-          config.alwaysUsePOST = YES;
-      } else {
-          config.alwaysUsePOST = NO;
-      }
     });
 }
 

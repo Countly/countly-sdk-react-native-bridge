@@ -58,11 +58,6 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     }
 
     @ReactMethod
-    public void setHttpPostForced(ReadableArray args) {
-        this.impl.setHttpPostForced(args);
-    }
-
-    @ReactMethod
     public void pinnedCertificates(ReadableArray args) {
         this.impl.pinnedCertificates(args);
     }

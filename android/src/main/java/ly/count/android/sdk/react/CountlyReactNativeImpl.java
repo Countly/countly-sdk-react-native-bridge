@@ -636,7 +636,7 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                 config.enableClearStoredDeviceId();
             }
         });
-        config.enrollABOnRCDownload();
+        config.setHttpPostForced(true);
         applyConfigStep("loggingEnabled", () -> {
             if (_config.has("loggingEnabled")) {
                 boolean isEnabled = _config.getBoolean("loggingEnabled");
@@ -925,6 +925,9 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             }
             if (_config.optBoolean("enableRemoteConfigValueCaching", false)) {
                 config.enableRemoteConfigValueCaching();
+            }
+            if (_config.optBoolean("enrollABOnRCDownload", false)) {
+                config.enrollABOnRCDownload();
             }
             if (_config.optBoolean("remoteConfigGlobalCallback", false)) {
                 config.RemoteConfigRegisterGlobalCallback(this::emitRemoteConfigDownloadResult);
@@ -1319,16 +1322,6 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             } else {
                 Countly.sharedInstance().deviceId().changeWithoutMerge(newDeviceID);
             }
-        }
-    }
-
-    
-    public void setHttpPostForced(ReadableArray args) {
-        int isEnabled = Integer.parseInt(args.getString(0));
-        if (isEnabled == 1) {
-            config.setHttpPostForced(true);
-        } else {
-            config.setHttpPostForced(false);
         }
     }
 

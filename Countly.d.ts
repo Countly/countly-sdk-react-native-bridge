@@ -617,10 +617,9 @@ declare module "countly-sdk-react-native-bridge" {
     }
 
     /**
+     * @deprecated in 26.8.0 : the SDK sends every request as an HTTP POST, so this call has no effect.
      *
-     * Set to "true" if you want HTTP POST to be used for all requests
-     * Should be called before Countly init
-     * @param {boolean} forceHttp force http post for all requests. Default value is true
+     * @param {boolean} forceHttp ignored
      */
     export function setHttpPostForced(boolean?: boolean): void;
 
@@ -1409,7 +1408,7 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
    * NB: ONLY FOR iOS
    *
    * @param {Countly.messagingMode | string} tokenType token type, a Countly.messagingMode value
-   * or one of the names 'DEVELOPMENT', 'PRODUCTION', 'ADHOC'. Other values are ignored with an error log.
+   * or one of the names 'DEVELOPMENT', 'PRODUCTION', 'ADHOC'. Other values are ignored with a warning.
    */
     setPushTokenType(tokenType: string): CountlyConfig;
 
@@ -1509,7 +1508,7 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
 
     /**
      * Sets how often the SDK sends automatic session updates and the queued events. The default is 60 seconds.
-     * Values that are not a whole number from 1 to 2147483647 are ignored with an error log at init.
+     * A value that is not a whole number from 1 to 2147483647 is ignored with a warning at init.
      *
      * @param {number} delay - interval in seconds
      * @return {CountlyConfig}
@@ -1573,7 +1572,7 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
 
     /**
      * Sets how many recorded events make the SDK send them as a request, without waiting for the next session update.
-     * The default is 100. Values that are not a whole number from 1 to 2147483647 are ignored with an error log at init.
+     * The default is 100. A value that is not a whole number from 1 to 2147483647 is ignored with a warning at init.
      *
      * @param {number} threshold - event count
      */
@@ -1582,7 +1581,7 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
     /**
      * Sets how many requests the SDK stores while the server cannot be reached. The default is 1000.
      * When the queue is full, the oldest requests are dropped.
-     * Values that are not a whole number from 1 to 2147483647 are ignored with an error log at init.
+     * A value that is not a whole number from 1 to 2147483647 is ignored with a warning at init.
      *
      * @param {number} maxSize - request count
      */
@@ -1591,7 +1590,7 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
     /**
      * Drops stored requests that are older than the given number of hours instead of sending them.
      * The default is 0, which keeps requests of any age.
-     * Values that are not a whole number from 0 to 2147483647 are ignored with an error log at init.
+     * A value that is not a whole number from 0 to 2147483647 is ignored with a warning at init.
      *
      * @param {number} dropAgeHours - age in hours
      */
@@ -1654,6 +1653,12 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
      * whether all values were downloaded, and the downloaded values
      */
     remoteConfigRegisterGlobalCallback(callback: RemoteConfigDownloadCallback): CountlyConfig;
+
+    /**
+     * Enrolls the user in the A/B tests of the downloaded keys with every remote config download.
+     * Without it, a download enrolls nobody.
+     */
+    enrollABOnRCDownload(): CountlyConfig;
 
     /**
      * Sets segmentation that is added to every recorded crash, handled and unhandled.

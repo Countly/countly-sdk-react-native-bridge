@@ -14,7 +14,6 @@ export interface Spec extends TurboModule {
     getCurrentDeviceId(): Promise<string>;
     getDeviceIDType(): Promise<string>;
     changeDeviceId(args: Array<string>): void;
-    setHttpPostForced(args: Array<boolean>): void;
     pinnedCertificates(args: Array<string>): void;
     setLocation(args: Array<number>): void;
     disableLocation(): void;

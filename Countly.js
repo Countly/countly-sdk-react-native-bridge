@@ -265,7 +265,7 @@ Countly.initWithConfig = async function (countlyConfig) {
     }
     L.setListener(countlyConfig._logListener);
     if (countlyConfig.deviceID !== undefined && countlyConfig.deviceID !== null && (typeof countlyConfig.deviceID !== "string" || countlyConfig.deviceID === "")) {
-        L.e("init, Device ID during init must be a non-empty string. Value will be ignored and the SDK will generate one.");
+        L.w("init, Device ID during init must be a non-empty string. Value will be ignored and the SDK will generate one.");
     }
     if (typeof countlyConfig.serverURL !== "string" || countlyConfig.serverURL === "") {
         L.e("init, Server URL during init must be a non-empty string");
@@ -521,16 +521,10 @@ Countly.disableLocation = function () {
 };
 
 /**
- *
- * Set to "true" if you want HTTP POST to be used for all requests
- * Should be called before Countly init
- * @param {boolean} forceHttp force http post for all requests.
+ * @deprecated in 26.8.0 : the SDK sends every request as an HTTP POST, so this call has no effect.
  */
-Countly.setHttpPostForced = function (boolean = true) {
-    L.d(`setHttpPostForced, Setting http post forced to: [${boolean}]`);
-    const args = [];
-    args.push(boolean ? "1" : "0");
-    CountlyNativeModule.setHttpPostForced(args);
+Countly.setHttpPostForced = function () {
+    L.w("setHttpPostForced, setHttpPostForced is deprecated and has no effect, the SDK sends every request as an HTTP POST.");
 };
 
 /**

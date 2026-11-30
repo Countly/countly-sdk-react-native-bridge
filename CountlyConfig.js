@@ -10,6 +10,19 @@ import CountlyConfigContent from "./lib/configuration_interfaces/countly_config_
  * @Countly
  */
 /**
+ * Describes a config value that is not a whole number in its range, for the warning that init logs.
+ *
+ * @param {String} name name of the option, for example "event queue size to send"
+ * @param {String} unit unit of the value, for example " of hours", or an empty text
+ * @param {Number} min smallest accepted value
+ * @param {any} value value the app set
+ * @returns {String} the warning text
+ */
+function wholeNumberWarning(name, unit, min, value) {
+    return `the ${name} should be a whole number${unit} from ${min} to ${Validate.INT32_MAX}, received [${value}] of type '${typeof value}', skipping it`;
+}
+
+/**
  *
  * Config Object for Countly Init
  * Should be called before Countly "askForNotificationPermission"
@@ -81,6 +94,10 @@ class CountlyConfig {
     #remoteConfigGlobalCallbacks = [];
 
     #customCrashSegmentation;
+
+    #enrollABOnRCDownload = false;
+
+    #ignoredValueWarnings = [];
 
     constructor(serverURL, appKey) {
         this.serverURL = serverURL;
@@ -253,6 +270,18 @@ class CountlyConfig {
         return this.#customCrashSegmentation;
     }
 
+    get _enrollABOnRCDownload() {
+        return this.#enrollABOnRCDownload;
+    }
+
+    /**
+     * Getter to get the warnings about config values that were ignored.
+     * Init logs them, because logging and the log listener can be set after the value.
+     */
+    get _ignoredValueWarnings() {
+        return this.#ignoredValueWarnings;
+    }
+
     /**
      * Method to set the server url
      *
@@ -309,39 +338,51 @@ class CountlyConfig {
 
     /**
      * Sets how many recorded events make the SDK send them as a request, without waiting for the next session update.
-     * The default is 100. Values that are not a whole number from 1 to 2147483647 are ignored with an error log at init.
+     * The default is 100. A value that is not a whole number from 1 to 2147483647 is ignored with a warning at init.
      *
      * @param {Number} threshold - event count
      * @returns {CountlyConfig} this
      */
     setEventQueueSizeToSend(threshold) {
-        this.#eventQueueSizeToSend = threshold;
+        if (Validate.isWholeNumberInRange(threshold, 1)) {
+            this.#eventQueueSizeToSend = threshold;
+        } else {
+            this.#ignoredValueWarnings.push(wholeNumberWarning("event queue size to send", "", 1, threshold));
+        }
         return this;
     }
 
     /**
      * Sets how many requests the SDK stores while the server cannot be reached. The default is 1000.
      * When the queue is full, the oldest requests are dropped.
-     * Values that are not a whole number from 1 to 2147483647 are ignored with an error log at init.
+     * A value that is not a whole number from 1 to 2147483647 is ignored with a warning at init.
      *
      * @param {Number} maxSize - request count
      * @returns {CountlyConfig} this
      */
     setMaxRequestQueueSize(maxSize) {
-        this.#maxRequestQueueSize = maxSize;
+        if (Validate.isWholeNumberInRange(maxSize, 1)) {
+            this.#maxRequestQueueSize = maxSize;
+        } else {
+            this.#ignoredValueWarnings.push(wholeNumberWarning("max request queue size", "", 1, maxSize));
+        }
         return this;
     }
 
     /**
      * Drops stored requests that are older than the given number of hours instead of sending them.
      * The default is 0, which keeps requests of any age.
-     * Values that are not a whole number from 0 to 2147483647 are ignored with an error log at init.
+     * A value that is not a whole number from 0 to 2147483647 is ignored with a warning at init.
      *
      * @param {Number} dropAgeHours - age in hours
      * @returns {CountlyConfig} this
      */
     setRequestDropAgeHours(dropAgeHours) {
-        this.#requestDropAgeHours = dropAgeHours;
+        if (Validate.isWholeNumberInRange(dropAgeHours, 0)) {
+            this.#requestDropAgeHours = dropAgeHours;
+        } else {
+            this.#ignoredValueWarnings.push(wholeNumberWarning("request drop age", " of hours", 0, dropAgeHours));
+        }
         return this;
     }
 
@@ -358,13 +399,17 @@ class CountlyConfig {
 
     /**
      * Sets how often the SDK sends automatic session updates and the queued events. The default is 60 seconds.
-     * Values that are not a whole number from 1 to 2147483647 are ignored with an error log at init.
+     * A value that is not a whole number from 1 to 2147483647 is ignored with a warning at init.
      *
      * @param {Number} delay - interval in seconds
      * @returns {CountlyConfig} this
      */
     setUpdateSessionTimerDelay(delay) {
-        this.#sessionUpdateTimerDelay = delay;
+        if (Validate.isWholeNumberInRange(delay, 1)) {
+            this.#sessionUpdateTimerDelay = delay;
+        } else {
+            this.#ignoredValueWarnings.push(wholeNumberWarning("session update timer delay", " of seconds", 1, delay));
+        }
         return this;
     }
 
@@ -485,7 +530,12 @@ class CountlyConfig {
      * @returns {CountlyConfig} this
      */
     setCustomCrashSegmentation(crashSegmentation) {
-        this.#customCrashSegmentation = crashSegmentation;
+        const segmentation = Validate.toCrashSegmentation(crashSegmentation, (message) => this.#ignoredValueWarnings.push(message));
+        if (segmentation) {
+            this.#customCrashSegmentation = segmentation;
+        } else {
+            this.#ignoredValueWarnings.push("the crash segmentation should be an object with at least one text, number or boolean value, skipping it");
+        }
         return this;
     }
 
@@ -513,7 +563,7 @@ class CountlyConfig {
     giveConsent(consents) {
         const features = Validate.normalizeFeatureNames(consents);
         if (features === null) {
-            L.e("giveConsent, consents should be a feature name or a list of feature names");
+            L.w("giveConsent, consents should be a feature name or a list of feature names");
             this.consents = [];
             return this;
         }
@@ -567,7 +617,12 @@ class CountlyConfig {
      * @returns {CountlyConfig} this
      */
     setMetricOverride(metricOverride) {
-        this.#metricOverride = metricOverride;
+        const overrides = Validate.toMetricOverride(metricOverride, (message) => this.#ignoredValueWarnings.push(message));
+        if (overrides) {
+            this.#metricOverride = overrides;
+        } else {
+            this.#ignoredValueWarnings.push("the metric override should be an object with at least one text value, skipping it");
+        }
         return this;
     }
 
@@ -578,7 +633,11 @@ class CountlyConfig {
      * @returns {CountlyConfig} this
      */
     setTrackOrientationChanges(shouldTrackOrientation) {
-        this.#trackOrientationChanges = shouldTrackOrientation;
+        if (typeof shouldTrackOrientation === "boolean") {
+            this.#trackOrientationChanges = shouldTrackOrientation;
+        } else {
+            this.#ignoredValueWarnings.push(`the orientation tracking choice should be true or false, received [${shouldTrackOrientation}] of type '${typeof shouldTrackOrientation}', skipping it`);
+        }
         return this;
     }
 
@@ -592,7 +651,12 @@ class CountlyConfig {
      * @returns {CountlyConfig} this
      */
     setUserProperties(userProperties) {
-        this.#userProperties = userProperties;
+        const properties = Validate.toUserProperties(userProperties, (message) => this.#ignoredValueWarnings.push(message));
+        if (properties) {
+            this.#userProperties = properties;
+        } else {
+            this.#ignoredValueWarnings.push("the user properties should be an object with at least one supported value, skipping them");
+        }
         return this;
     }
 
@@ -628,11 +692,22 @@ class CountlyConfig {
      * @returns {CountlyConfig} this
      */
     remoteConfigRegisterGlobalCallback(callback) {
-        if (typeof callback !== "function") {
-            L.w("remoteConfigRegisterGlobalCallback, the callback must be a function, ignoring it");
-            return this;
+        if (typeof callback === "function") {
+            this.#remoteConfigGlobalCallbacks.push(callback);
+        } else {
+            this.#ignoredValueWarnings.push("the remote config global callback should be a function, skipping it");
         }
-        this.#remoteConfigGlobalCallbacks.push(callback);
+        return this;
+    }
+
+    /**
+     * Enrolls the user in the A/B tests of the downloaded keys with every remote config download.
+     * Without it, a download enrolls nobody.
+     *
+     * @returns {CountlyConfig} this
+     */
+    enrollABOnRCDownload() {
+        this.#enrollABOnRCDownload = true;
         return this;
     }
 
@@ -707,7 +782,7 @@ class CountlyConfig {
      * NB: ONLY FOR iOS
      *
      * @param {Countly.messagingMode | String} tokenType token type, a Countly.messagingMode value
-     * or one of the names 'DEVELOPMENT', 'PRODUCTION', 'ADHOC'. Other values are ignored with an error log.
+     * or one of the names 'DEVELOPMENT', 'PRODUCTION', 'ADHOC'. Other values are ignored with a warning.
      */
     setPushTokenType(tokenType) {
         if (Validate.PushAvailable("setPushTokenType")) {

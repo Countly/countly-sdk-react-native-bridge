@@ -28,6 +28,7 @@ const config = new CountlyConfig("https://example.invalid", "app-key")
     .setUserProperties({ name: "Ada", plan: "pro", logins: 3, premium: true, tags: ["a", "b"] })
     .enableRemoteConfigAutomaticTriggers()
     .enableRemoteConfigValueCaching()
+    .enrollABOnRCDownload()
     .remoteConfigRegisterGlobalCallback((requestResult, error, fullValueUpdate, downloadedValues) => {
         const succeeded: boolean = requestResult === "SUCCESS" && error === null && fullValueUpdate;
         const color: any = downloadedValues.color ? downloadedValues.color.value : null;

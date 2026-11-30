@@ -49,6 +49,7 @@ const countlyConfig = createCountlyConfig();
 // Remote config ==============================================
 // .enableRemoteConfigAutomaticTriggers() // Download the values after init and after a device ID change
 // .enableRemoteConfigValueCaching() // Keep the values after a device ID change until the next download
+// .enrollABOnRCDownload() // Enroll the user in A/B tests with every remote config download
 // .remoteConfigRegisterGlobalCallback((requestResult, error, fullValueUpdate, downloadedValues) => {
 //     console.log('Remote config download', requestResult, error, fullValueUpdate, downloadedValues);
 // }) // Called after every remote config download

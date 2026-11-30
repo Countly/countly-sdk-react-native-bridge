@@ -91,126 +91,6 @@ function toAttributionValues(attributionValues) {
 }
 
 /**
- * Tells whether a value holds key/value pairs: an object that is not null and not a list.
- *
- * @param {any} value value to check
- * @return {boolean} true for an object of key/value pairs
- */
-function isKeyValueObject(value) {
-    return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-/**
- * Tells whether a value is a text, a number that JSON can carry, or a boolean.
- *
- * @param {any} value value to check
- * @return {boolean} true for a text, a finite number or a boolean
- */
-function isTextNumberOrBoolean(value) {
-    return typeof value === "string" || (typeof value === "number" && Number.isFinite(value)) || typeof value === "boolean";
-}
-
-/**
- * Adds a whole number option to the init config json. An option that was not set (undefined or null) is left out,
- * and a value that is not a whole number from min to 2147483647 is left out with an error log.
- *
- * @param {Object} json init config json
- * @param {String} key json key of the option
- * @param {any} value value the app set
- * @param {Number} min smallest accepted value
- * @param {String} name name of the option for the logs, for example "event queue size to send"
- * @param {String} unit unit of the value for the error log, for example " of hours", or an empty text
- */
-function addWholeNumberOption(json, key, value, min, name, unit) {
-    if (value === undefined || value === null) {
-        return;
-    }
-    if (Number.isInteger(value) && value >= min && value <= Validate.INT32_MAX) {
-        json[key] = value;
-        L.i(`init configuration, ${name.charAt(0).toUpperCase()}${name.slice(1)}: ${value}`);
-    } else {
-        L.e(`init configuration, the ${name} should be a whole number${unit} from ${min} to ${Validate.INT32_MAX}, received [${value}] of type '${typeof value}', skipping it`);
-    }
-}
-
-/**
- * Keeps the metric overrides that have a name and a non-empty text value, and skips the others with a warning.
- *
- * @param {Object} metricOverride metric names and their values
- * @return {Object | null} the usable overrides, or null when the input is not an object or holds none
- */
-function toMetricOverride(metricOverride) {
-    if (!isKeyValueObject(metricOverride)) {
-        return null;
-    }
-    const overrides = {};
-    for (const key in metricOverride) {
-        const value = metricOverride[key];
-        if (key.length === 0) {
-            L.w("init configuration, skipping a metric override without a name");
-        } else if (typeof value === "string" && value.length > 0) {
-            overrides[key] = value;
-        } else {
-            L.w(`init configuration, skipping the metric override [${key}], its value should be a non-empty text, received type '${typeof value}'`);
-        }
-    }
-    return Object.keys(overrides).length > 0 ? overrides : null;
-}
-
-/**
- * Prepares the user properties given at init for the native SDKs, without changing the given object.
- * Values that are not a text, a number, a boolean or a list of those are skipped with a warning.
- * As Countly.userDataBulk.setUserProperties does, "org" is sent as "organization" when that is not set, and a number "byear" as text.
- *
- * @param {Object} userProperties user property names and their values
- * @return {Object | null} the usable user properties, or null when the input is not an object or holds none
- */
-function toUserProperties(userProperties) {
-    if (!isKeyValueObject(userProperties)) {
-        return null;
-    }
-    const properties = {};
-    for (const key in userProperties) {
-        const value = userProperties[key];
-        if (isTextNumberOrBoolean(value) || (Array.isArray(value) && value.every(isTextNumberOrBoolean))) {
-            properties[key] = value;
-        } else {
-            L.w(`init configuration, skipping the user property [${key}], its value should be a text, a number, a boolean or a list of those, received type '${typeof value}'`);
-        }
-    }
-    if (properties.org && !properties.organization) {
-        properties.organization = properties.org;
-        delete properties.org;
-    }
-    if (typeof properties.byear === "number") {
-        properties.byear = properties.byear.toString();
-    }
-    return Object.keys(properties).length > 0 ? properties : null;
-}
-
-/**
- * Keeps the crash segments that have a text, number or boolean value, and skips the others with a warning.
- *
- * @param {Object} crashSegmentation segment names and their values
- * @return {Object | null} the usable segments, or null when the input is not an object or holds none
- */
-function toCrashSegmentation(crashSegmentation) {
-    if (!isKeyValueObject(crashSegmentation)) {
-        return null;
-    }
-    const segmentation = {};
-    for (const key in crashSegmentation) {
-        const value = crashSegmentation[key];
-        if (isTextNumberOrBoolean(value)) {
-            segmentation[key] = value;
-        } else {
-            L.w(`init configuration, skipping the crash segment [${key}], its value should be a text, a number or a boolean, received type '${typeof value}'`);
-        }
-    }
-    return Object.keys(segmentation).length > 0 ? segmentation : null;
-}
-
-/**
  *
  * Converts countly config object to JSON
  *
@@ -225,6 +105,9 @@ function configToJson(config) {
         json.appKey = config.appKey;
         if (typeof config.deviceID === "string" && config.deviceID.length > 0) {
             json.deviceID = config.deviceID;
+        }
+        if (Array.isArray(config._ignoredValueWarnings)) {
+            config._ignoredValueWarnings.forEach((message) => L.w(`init configuration, ${message}`));
         }
         if (config._temporaryDeviceIDMode) {
             if (json.deviceID === undefined) {
@@ -253,14 +136,9 @@ function configToJson(config) {
             json.crashReporting = true;
             L.i("init configuration, Enabled crash reporting");
         }
-        if (config._customCrashSegmentation !== undefined && config._customCrashSegmentation !== null) {
-            const crashSegmentation = toCrashSegmentation(config._customCrashSegmentation);
-            if (crashSegmentation) {
-                json.customCrashSegmentation = crashSegmentation;
-                L.i(`init configuration, Custom crash segmentation: ${JSON.stringify(crashSegmentation)}`);
-            } else {
-                L.w("init configuration, the crash segmentation should be an object with at least one text, number or boolean value, skipping it");
-            }
+        if (config._customCrashSegmentation !== undefined) {
+            json.customCrashSegmentation = config._customCrashSegmentation;
+            L.i(`init configuration, Custom crash segmentation: ${JSON.stringify(config._customCrashSegmentation)}`);
         }
         if (config.shouldRequireConsent) {
             json.shouldRequireConsent = config.shouldRequireConsent;
@@ -269,7 +147,7 @@ function configToJson(config) {
         if (config.consents !== undefined && config.consents !== null) {
             const consents = Validate.normalizeFeatureNames(config.consents);
             if (consents === null) {
-                L.e("init configuration, consents should be a feature name or a list of feature names, skipping them");
+                L.w("init configuration, consents should be a feature name or a list of feature names, skipping them");
             } else {
                 json.consents = consents;
                 L.i(`init configuration, Consents: ${JSON.stringify(consents)}`);
@@ -356,7 +234,7 @@ function configToJson(config) {
                 pushNotification.tokenType = PUSH_TOKEN_TYPE_CODES[tokenTypeKey];
                 L.i(`init configuration, Token type: ${config.tokenType}`);
             } else {
-                L.e(`init configuration, push token type [${config.tokenType}] is not supported, use a Countly.messagingMode value`);
+                L.w(`init configuration, push token type [${config.tokenType}] is not supported, use a Countly.messagingMode value`);
             }
         }
         if (config.channelName) {
@@ -401,7 +279,7 @@ function configToJson(config) {
                 json.campaignData = campaignData;
                 L.i(`init configuration, Campaign type: ${config.campaignType}, Campaign data: ${campaignData}`);
             } else {
-                L.e("init configuration, direct attribution needs a campaign type and campaign data, skipping it");
+                L.w("init configuration, direct attribution needs a campaign type and campaign data, skipping it");
             }
         }
         if (config._requestTimeoutDuration) {
@@ -428,44 +306,33 @@ function configToJson(config) {
             json.enableManualSessionControlHybridMode = true;
             L.i("init configuration, Enabled hybrid manual session control");
         }
-        const sessionUpdateTimerDelay = config._sessionUpdateTimerDelay;
-        if (sessionUpdateTimerDelay !== undefined && sessionUpdateTimerDelay !== null) {
-            if (Number.isInteger(sessionUpdateTimerDelay) && sessionUpdateTimerDelay >= 1 && sessionUpdateTimerDelay <= Validate.INT32_MAX) {
-                json.sessionUpdateTimerDelay = sessionUpdateTimerDelay;
-                L.i(`init configuration, Session update timer delay: ${sessionUpdateTimerDelay}`);
-            } else {
-                L.e(`init configuration, the session update timer delay should be a whole number of seconds from 1 to ${Validate.INT32_MAX}, received [${sessionUpdateTimerDelay}] of type '${typeof sessionUpdateTimerDelay}', skipping it`);
-            }
+        if (config._sessionUpdateTimerDelay !== undefined) {
+            json.sessionUpdateTimerDelay = config._sessionUpdateTimerDelay;
+            L.i(`init configuration, Session update timer delay: ${config._sessionUpdateTimerDelay}`);
         }
-        addWholeNumberOption(json, "eventQueueSizeThreshold", config._eventQueueSizeToSend, 1, "event queue size to send", "");
-        addWholeNumberOption(json, "maxRequestQueueSize", config._maxRequestQueueSize, 1, "max request queue size", "");
-        addWholeNumberOption(json, "requestDropAgeHours", config._requestDropAgeHours, 0, "request drop age", " of hours");
-        if (config._metricOverride !== undefined && config._metricOverride !== null) {
-            const metricOverride = toMetricOverride(config._metricOverride);
-            if (metricOverride) {
-                json.metricOverride = metricOverride;
-                L.i(`init configuration, Metric override: ${JSON.stringify(metricOverride)}`);
-            } else {
-                L.w("init configuration, the metric override should be an object with at least one text value, skipping it");
-            }
+        if (config._eventQueueSizeToSend !== undefined) {
+            json.eventQueueSizeThreshold = config._eventQueueSizeToSend;
+            L.i(`init configuration, Event queue size to send: ${config._eventQueueSizeToSend}`);
         }
-        const trackOrientationChanges = config._trackOrientationChanges;
-        if (trackOrientationChanges !== undefined && trackOrientationChanges !== null) {
-            if (typeof trackOrientationChanges === "boolean") {
-                json.trackOrientationChanges = trackOrientationChanges;
-                L.i(`init configuration, Track orientation changes: ${trackOrientationChanges}`);
-            } else {
-                L.e(`init configuration, the orientation tracking choice should be true or false, received [${trackOrientationChanges}] of type '${typeof trackOrientationChanges}', skipping it`);
-            }
+        if (config._maxRequestQueueSize !== undefined) {
+            json.maxRequestQueueSize = config._maxRequestQueueSize;
+            L.i(`init configuration, Max request queue size: ${config._maxRequestQueueSize}`);
         }
-        if (config._userProperties !== undefined && config._userProperties !== null) {
-            const userProperties = toUserProperties(config._userProperties);
-            if (userProperties) {
-                json.userProperties = userProperties;
-                L.i(`init configuration, User properties: ${JSON.stringify(Object.keys(userProperties))}`);
-            } else {
-                L.w("init configuration, the user properties should be an object with at least one supported value, skipping them");
-            }
+        if (config._requestDropAgeHours !== undefined) {
+            json.requestDropAgeHours = config._requestDropAgeHours;
+            L.i(`init configuration, Request drop age: ${config._requestDropAgeHours}`);
+        }
+        if (config._metricOverride !== undefined) {
+            json.metricOverride = config._metricOverride;
+            L.i(`init configuration, Metric override: ${JSON.stringify(config._metricOverride)}`);
+        }
+        if (config._trackOrientationChanges !== undefined) {
+            json.trackOrientationChanges = config._trackOrientationChanges;
+            L.i(`init configuration, Track orientation changes: ${config._trackOrientationChanges}`);
+        }
+        if (config._userProperties !== undefined) {
+            json.userProperties = config._userProperties;
+            L.i(`init configuration, User properties: ${JSON.stringify(Object.keys(config._userProperties))}`);
         }
         if (config._remoteConfigAutomaticTriggers) {
             json.enableRemoteConfigAutomaticTriggers = true;
@@ -474,6 +341,10 @@ function configToJson(config) {
         if (config._remoteConfigValueCaching) {
             json.enableRemoteConfigValueCaching = true;
             L.i("init configuration, Enabled remote config value caching");
+        }
+        if (config._enrollABOnRCDownload) {
+            json.enrollABOnRCDownload = true;
+            L.i("init configuration, Enabled A/B test enrollment on remote config download");
         }
         if (Array.isArray(config._remoteConfigGlobalCallbacks) && config._remoteConfigGlobalCallbacks.length > 0) {
             json.remoteConfigGlobalCallback = true;
@@ -489,7 +360,7 @@ function configToJson(config) {
                 json.attributionValues = attributionValues;
                 L.i(`init configuration, Attribution values: ${JSON.stringify(attributionValues)}`);
             } else {
-                L.e("init configuration, indirect attribution values must be an object of text values, skipping them");
+                L.w("init configuration, indirect attribution values must be an object of text values, skipping them");
             }
         }
         // Limits -----------------------------------------------

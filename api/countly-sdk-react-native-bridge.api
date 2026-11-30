@@ -152,6 +152,7 @@ CountlyConfig.prototype.enableRemoteConfigAutomaticTriggers function
 CountlyConfig.prototype.enableRemoteConfigValueCaching function
 CountlyConfig.prototype.enableRequestCompression function
 CountlyConfig.prototype.enableTemporaryDeviceIDMode function
+CountlyConfig.prototype.enrollABOnRCDownload function
 CountlyConfig.prototype.experimental undefined
 CountlyConfig.prototype.giveAllConsents function
 CountlyConfig.prototype.giveConsent function

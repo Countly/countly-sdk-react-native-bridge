@@ -148,6 +148,7 @@ test('CountlyConfig keeps the device ID, queue, consent, location, metric, user 
     expect(config._locationDisabled).toBe(false);
     expect(config._remoteConfigAutomaticTriggers).toBe(false);
     expect(config._remoteConfigValueCaching).toBe(false);
+    expect(config._enrollABOnRCDownload).toBe(false);
     expect(config._remoteConfigGlobalCallbacks).toEqual([]);
     expect(config._trackOrientationChanges).toBeUndefined();
 
@@ -164,6 +165,7 @@ test('CountlyConfig keeps the device ID, queue, consent, location, metric, user 
     expect(config.enableRemoteConfigAutomaticTriggers()).toBe(config);
     expect(config.enableRemoteConfigValueCaching()).toBe(config);
     expect(config.remoteConfigRegisterGlobalCallback(remoteConfigCallback)).toBe(config);
+    expect(config.enrollABOnRCDownload()).toBe(config);
     expect(config.setCustomCrashSegmentation(crashSegmentation)).toBe(config);
     expect(config.sdkInternalLimits.setMaxValueSizePicture(2048)).toBe(config.sdkInternalLimits);
 
@@ -180,11 +182,69 @@ test('CountlyConfig keeps the device ID, queue, consent, location, metric, user 
     expect(config._remoteConfigAutomaticTriggers).toBe(true);
     expect(config._remoteConfigValueCaching).toBe(true);
     expect(config._remoteConfigGlobalCallbacks).toEqual([remoteConfigCallback]);
+    expect(config._enrollABOnRCDownload).toBe(true);
     expect(config._customCrashSegmentation).toEqual(crashSegmentation);
     expect(config.sdkInternalLimits.maxValueSizePicture).toBe(2048);
+    expect(config._ignoredValueWarnings).toEqual([]);
 });
 
-test('remoteConfigRegisterGlobalCallback keeps every function and ignores other values with a warning', () => {
+test('a config value that is not valid is ignored, and the value set before stays', () => {
+    const config = new CountlyConfig('https://server.count.ly', 'app-key')
+        .setUpdateSessionTimerDelay(30)
+        .setUpdateSessionTimerDelay(0)
+        .setEventQueueSizeToSend(5)
+        .setEventQueueSizeToSend('10')
+        .setMaxRequestQueueSize(500)
+        .setMaxRequestQueueSize(-1)
+        .setRequestDropAgeHours(24)
+        .setRequestDropAgeHours(1.5)
+        .setMetricOverride({ _carrier: 'Custom carrier' })
+        .setMetricOverride({})
+        .setTrackOrientationChanges(false)
+        .setTrackOrientationChanges('true')
+        .setUserProperties({ plan: 'pro' })
+        .setUserProperties(null)
+        .setCustomCrashSegmentation({ build: 'beta' })
+        .setCustomCrashSegmentation([]);
+
+    expect(config._sessionUpdateTimerDelay).toBe(30);
+    expect(config._eventQueueSizeToSend).toBe(5);
+    expect(config._maxRequestQueueSize).toBe(500);
+    expect(config._requestDropAgeHours).toBe(24);
+    expect(config._metricOverride).toEqual({ _carrier: 'Custom carrier' });
+    expect(config._trackOrientationChanges).toBe(false);
+    expect(config._userProperties).toEqual({ plan: 'pro' });
+    expect(config._customCrashSegmentation).toEqual({ build: 'beta' });
+    expect(config._ignoredValueWarnings).toEqual([
+        'the session update timer delay should be a whole number of seconds from 1 to 2147483647, received [0] of type \'number\', skipping it',
+        'the event queue size to send should be a whole number from 1 to 2147483647, received [10] of type \'string\', skipping it',
+        'the max request queue size should be a whole number from 1 to 2147483647, received [-1] of type \'number\', skipping it',
+        'the request drop age should be a whole number of hours from 0 to 2147483647, received [1.5] of type \'number\', skipping it',
+        'the metric override should be an object with at least one text value, skipping it',
+        'the orientation tracking choice should be true or false, received [true] of type \'string\', skipping it',
+        'the user properties should be an object with at least one supported value, skipping them',
+        'the crash segmentation should be an object with at least one text, number or boolean value, skipping it',
+    ]);
+    expect(Logger.w).not.toHaveBeenCalled();
+    expect(Logger.e).not.toHaveBeenCalled();
+});
+
+test('the config keeps its own copy of the metric override, the user properties and the crash segmentation', () => {
+    const metricOverride = { _carrier: 'Custom carrier' };
+    const userProperties = { plan: 'pro' };
+    const crashSegmentation = { build: 'beta' };
+    const config = new CountlyConfig('https://server.count.ly', 'app-key').setMetricOverride(metricOverride).setUserProperties(userProperties).setCustomCrashSegmentation(crashSegmentation);
+
+    metricOverride._carrier = 'Changed';
+    userProperties.plan = 'free';
+    crashSegmentation.build = 'release';
+
+    expect(config._metricOverride).toEqual({ _carrier: 'Custom carrier' });
+    expect(config._userProperties).toEqual({ plan: 'pro' });
+    expect(config._customCrashSegmentation).toEqual({ build: 'beta' });
+});
+
+test('remoteConfigRegisterGlobalCallback keeps every function and ignores other values', () => {
     const first = jest.fn();
     const second = jest.fn();
     const config = new CountlyConfig('https://server.count.ly', 'app-key');
@@ -192,8 +252,7 @@ test('remoteConfigRegisterGlobalCallback keeps every function and ignores other 
     config.remoteConfigRegisterGlobalCallback(first).remoteConfigRegisterGlobalCallback('not a function').remoteConfigRegisterGlobalCallback(null).remoteConfigRegisterGlobalCallback(second);
 
     expect(config._remoteConfigGlobalCallbacks).toEqual([first, second]);
-    expect(Logger.w).toHaveBeenCalledTimes(2);
-    expect(Logger.w).toHaveBeenCalledWith('remoteConfigRegisterGlobalCallback, the callback must be a function, ignoring it');
+    expect(config._ignoredValueWarnings).toEqual(['the remote config global callback should be a function, skipping it', 'the remote config global callback should be a function, skipping it']);
 });
 
 test('giveConsent wraps a single feature name into a list and drops values that are not names', () => {
@@ -201,7 +260,8 @@ test('giveConsent wraps a single feature name into a list and drops values that 
     expect(new CountlyConfig('https://server.count.ly', 'app-key').giveConsent(['events', 3, null, '', 'views']).consents).toEqual(['events', 'views']);
     expect(new CountlyConfig('https://server.count.ly', 'app-key').giveConsent(undefined).consents).toEqual([]);
     expect(new CountlyConfig('https://server.count.ly', 'app-key').giveConsent({ sessions: true }).consents).toEqual([]);
-    expect(Logger.e).toHaveBeenCalledWith(expect.stringContaining('giveConsent, consents should be a feature name or a list of feature names'));
+    expect(Logger.w).toHaveBeenCalledWith(expect.stringContaining('giveConsent, consents should be a feature name or a list of feature names'));
+    expect(Logger.e).not.toHaveBeenCalled();
 });
 
 test('APM start timestamp override ignores non-positive values', () => {

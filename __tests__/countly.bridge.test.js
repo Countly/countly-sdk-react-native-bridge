@@ -14,7 +14,6 @@ function createNativeModuleMock(overrides = {}) {
         setLoggingEnabled: jest.fn(),
         setLocation: jest.fn(),
         disableLocation: jest.fn(),
-        setHttpPostForced: jest.fn(),
         addCrashLog: jest.fn(),
         recordMetrics: jest.fn(),
         logException: jest.fn(),
@@ -271,6 +270,7 @@ test('initWithConfig hands the device ID, queue, consent, location, metric, user
         .setUserProperties({ name: 'Config User', plan: 'pro' })
         .enableRemoteConfigAutomaticTriggers()
         .enableRemoteConfigValueCaching()
+        .enrollABOnRCDownload()
         .setCustomCrashSegmentation({ build: 'beta' });
     config.sdkInternalLimits.setMaxValueSizePicture(2048);
 
@@ -290,10 +290,35 @@ test('initWithConfig hands the device ID, queue, consent, location, metric, user
         userProperties: { name: 'Config User', plan: 'pro' },
         enableRemoteConfigAutomaticTriggers: true,
         enableRemoteConfigValueCaching: true,
+        enrollABOnRCDownload: true,
         customCrashSegmentation: { build: 'beta' },
         maxValueSizePicture: 2048,
     });
     expect(getNativeInitPayload(nativeModule)).not.toHaveProperty('remoteConfigGlobalCallback');
+});
+
+test('initWithConfig asks for A/B test enrollment on remote config download only when the config enables it', async () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
+
+    await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key'));
+
+    expect(getNativeInitPayload(nativeModule)).not.toHaveProperty('enrollABOnRCDownload');
+});
+
+test('setHttpPostForced is deprecated: it logs a warning and calls nothing in the native SDK', () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    new CountlyConfig('https://server.count.ly', 'app-key').setLoggingEnabled(true);
+
+    expect(() => Countly.setHttpPostForced(false)).not.toThrow();
+    expect(() => Countly.setHttpPostForced()).not.toThrow();
+
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('setHttpPostForced is deprecated and has no effect'));
+    expect(nativeModule.setHttpPostForced).toBeUndefined();
+    info.mockRestore();
+    warn.mockRestore();
 });
 
 test('initWithConfig calls every remote config global callback with the download result of the native SDK', async () => {
@@ -629,7 +654,6 @@ test('notification, location, trace, and attribution helpers forward expected pa
     expect(nativeModule.sendPushToken).toHaveBeenCalledWith(['push-token']);
     expect(nativeModule.registerForNotification).toHaveBeenCalledWith([]);
     expect(nativeModule.setLoggingEnabled).toHaveBeenCalledWith([false]);
-    expect(nativeModule.setHttpPostForced).toHaveBeenCalledWith(['0']);
     expect(nativeModule.setEventSendThreshold).toHaveBeenCalledWith(['11']);
     expect(nativeModule.askForNotificationPermission).toHaveBeenCalledWith(['ding.wav']);
     expect(nativeModule.setLocation).toHaveBeenCalledWith(['US', 'Boston', '1.2,3.4', '8.8.8.8']);
