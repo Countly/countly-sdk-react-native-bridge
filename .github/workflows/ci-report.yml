@@ -11,8 +11,12 @@ on:  # zizmor: ignore[dangerous-triggers] the job reads the pull request's artif
       - "Android build"
       - "JS checks"
       - "iOS build"
+      - "Device tests"
       - "Public API changelog"
       - "Public API changes"
+      - "Repository checks"
+      - "Static analysis"
+      - "Dependency security"
     types: [completed]
 
 permissions: {}
