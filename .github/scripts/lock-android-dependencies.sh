@@ -16,12 +16,23 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 module=":$(node -p "require('./package.json').name")"
 module_dir="$app/node_modules/$(node -p "require('./package.json').name")/android"
 
-# Resolves once more when it fails, as downloads from the Gradle plugin portal and Maven Central fail now and then.
+# Runs a command up to three times, a minute and then three minutes apart, as downloads from the Gradle plugin portal
+# and Maven Central fail now and then.
+attempt() {
+  "$@" && return 0
+  for wait in 60 180; do
+    echo "::warning::$1 failed; trying again in $wait seconds"
+    sleep "$wait"
+    "$@" && return 0
+  done
+  return 1
+}
+
 resolve() {
   (cd "$app/android" && ./gradlew --no-daemon --init-script "$scripts/dependency-lock.init.gradle" \
     "-DlockProject=$module" "$module:dependencies" --configuration releaseRuntimeClasspath --write-locks)
 }
-resolve || { echo "::warning::Resolving the dependencies failed; trying once more"; resolve; }
+attempt resolve
 
 mkdir -p "$(dirname "$lockfile")"
 cp "$module_dir/gradle.lockfile" "$lockfile"

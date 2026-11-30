@@ -17,10 +17,21 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 module=":$(node -p "require('$source_tree/package.json').name")"
 mkdir -p "$sarif"
 
-# Runs lint once more when it fails, as downloads from the Gradle plugin portal and Maven Central fail now and then.
+# Runs a command up to three times, a minute and then three minutes apart, as downloads from the Gradle plugin portal
+# and Maven Central fail now and then.
+attempt() {
+  "$@" && return 0
+  for wait in 60 180; do
+    echo "::warning::$1 failed; trying again in $wait seconds"
+    sleep "$wait"
+    "$@" && return 0
+  done
+  return 1
+}
+
 lint() {
   (cd "$app/android" && ./gradlew --no-daemon --init-script "$scripts/android-lint.init.gradle" \
     "-DlintModules=$module" "-DlintDir=$sarif" "$module:lintRelease")
 }
-lint || { echo "::warning::Android Lint failed; trying once more"; lint; }
+attempt lint
 ls -l "$sarif"
