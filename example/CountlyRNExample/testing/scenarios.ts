@@ -1603,6 +1603,82 @@ function createRemoteConfigAutomaticTriggersConfigScenario() {
     } satisfies IntegrationScenario;
 }
 
+/**
+ * Scenario: a remote config download asks the server to enroll the user in A/B tests only when the config enables it.
+ */
+function createEnrollABOnRCDownloadConfigScenario() {
+    return {
+        id: "config-enroll-ab-on-rc-download",
+        title: "Config: A/B Enrollment On Remote Config Download",
+        description: "Updates remote config without and with the enrollment option, and checks that only the second request asks the server to enroll the user.",
+        async run() {
+            const isRemoteConfigRequest = (request: { requestData?: string }) => (request.requestData || "").includes("method=rc");
+            const asksToEnroll = (request: { requestData?: string } | null) => /(^|&)oi=1(&|$)/.test(request?.requestData || "");
+            const captureDownload = async (config: CountlyConfig) => {
+                await haltBridgeForScenario();
+                await enableRequestCapture();
+                await Countly.initWithConfig(config);
+                const baselineCapturedRequests = await getStableCapturedRequests();
+
+                await Countly.remoteConfig.update();
+
+                const finalCapturedRequests = await waitForCapturedRequest(baselineCapturedRequests, isRemoteConfigRequest);
+                return findLastCapturedRequest(takeAppendedEntries(baselineCapturedRequests, finalCapturedRequests), isRemoteConfigRequest);
+            };
+
+            const defaultRequest = await captureDownload(createCountlyConfig());
+            const enrollingRequest = await captureDownload(createCountlyConfig().enrollABOnRCDownload());
+
+            assertCondition(defaultRequest !== null, "Expected a remote config request without the enrollment option, but none was captured.");
+            assertCondition(!asksToEnroll(defaultRequest), `Expected no 'oi=1' without the enrollment option, received: ${defaultRequest?.requestData || ""}`);
+            assertCondition(enrollingRequest !== null, "Expected a remote config request with the enrollment option, but none was captured.");
+            assertCondition(asksToEnroll(enrollingRequest), `Expected 'oi=1' with the enrollment option, received: ${enrollingRequest?.requestData || ""}`);
+
+            return {
+                summary: "A remote config download asks for A/B test enrollment only with the enrollment option.",
+                details: [`Request without the option: ${defaultRequest?.requestData || ""}`, `Request with the option: ${enrollingRequest?.requestData || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario (iOS): the direct requests of init are sent as POST, with their data in the body and not in the URL.
+ */
+function createPostRequestsScenario() {
+    return {
+        id: "requests-are-post",
+        title: "Requests Are POST (iOS)",
+        description: "Captures the direct requests that init sends and checks that each one is a POST without data in its URL.",
+        async run() {
+            await haltBridgeForScenario();
+            await enableRequestCapture();
+
+            const baselineCapturedRequests = await getStableCapturedRequests();
+            await Countly.initWithConfig(createCountlyConfig());
+
+            const isServerConfigRequest = (request: { requestData?: string }) => (request.requestData || "").includes("method=sc");
+            const finalCapturedRequests = await waitForCapturedRequest(baselineCapturedRequests, isServerConfigRequest);
+            if (Platform.OS !== "ios") {
+                return {
+                    summary: "iOS only: the Android request capture does not see the HTTP method.",
+                    details: [],
+                };
+            }
+            const capturedRequests = takeAppendedEntries(baselineCapturedRequests, finalCapturedRequests).map(parseCapturedRequest).filter((request) => request !== null);
+            const otherRequests = capturedRequests.filter((request) => request?.httpMethod !== "POST" || (request?.url || "").includes("?"));
+
+            assertCondition(capturedRequests.length >= 1, "Expected init to send a direct request, but none was captured.");
+            assertCondition(otherRequests.length === 0, `Expected every request to be a POST without data in its URL, received: ${otherRequests.map((request) => JSON.stringify(request)).join(" | ")}`);
+
+            return {
+                summary: "Every direct request of init is a POST with its data in the body.",
+                details: capturedRequests.map((request) => `${request?.httpMethod} ${request?.url}`),
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
 const integrationScenarios = [
     createManualSessionScenario(),
     createViewScenario(),
@@ -1637,6 +1713,8 @@ const integrationScenarios = [
     createDisableLocationConfigScenario(),
     createTrackOrientationChangesConfigScenario(),
     createRemoteConfigAutomaticTriggersConfigScenario(),
+    createEnrollABOnRCDownloadConfigScenario(),
+    createPostRequestsScenario(),
 ];
 
 export type { IntegrationScenario, IntegrationScenarioResult };
