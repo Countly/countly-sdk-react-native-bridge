@@ -256,6 +256,100 @@ test('initWithConfig hands the session update timer delay to the native SDK', as
     expect(getNativeInitPayload(nativeModule).sessionUpdateTimerDelay).toBe(5);
 });
 
+test('initWithConfig hands the device ID, queue, consent, location, metric, user property, remote config and crash options to the native SDK', async () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
+    const config = new CountlyConfig('https://server.count.ly', 'app-key')
+        .enableTemporaryDeviceIDMode()
+        .enableClearStoredDeviceID()
+        .setEventQueueSizeToSend(5)
+        .setMaxRequestQueueSize(500)
+        .setRequestDropAgeHours(24)
+        .giveAllConsents()
+        .disableLocation()
+        .setMetricOverride({ _carrier: 'Custom carrier' })
+        .setTrackOrientationChanges(false)
+        .setUserProperties({ name: 'Config User', plan: 'pro' })
+        .enableRemoteConfigAutomaticTriggers()
+        .enableRemoteConfigValueCaching()
+        .setCustomCrashSegmentation({ build: 'beta' });
+    config.sdkInternalLimits.setMaxValueSizePicture(2048);
+
+    await Countly.initWithConfig(config);
+
+    expect(nativeModule.init).toHaveBeenCalledTimes(1);
+    expect(getNativeInitPayload(nativeModule)).toMatchObject({
+        deviceID: Countly.TemporaryDeviceIDString,
+        clearStoredDeviceID: true,
+        eventQueueSizeThreshold: 5,
+        maxRequestQueueSize: 500,
+        requestDropAgeHours: 24,
+        enableAllConsents: true,
+        disableLocation: true,
+        metricOverride: { _carrier: 'Custom carrier' },
+        trackOrientationChanges: false,
+        userProperties: { name: 'Config User', plan: 'pro' },
+        enableRemoteConfigAutomaticTriggers: true,
+        enableRemoteConfigValueCaching: true,
+        customCrashSegmentation: { build: 'beta' },
+        maxValueSizePicture: 2048,
+    });
+    expect(getNativeInitPayload(nativeModule)).not.toHaveProperty('remoteConfigGlobalCallback');
+});
+
+test('initWithConfig calls every remote config global callback with the download result of the native SDK', async () => {
+    const { Countly, CountlyConfig, nativeModule, listeners, emit } = loadCountlyBridge();
+    const first = jest.fn();
+    const second = jest.fn();
+    const config = new CountlyConfig('https://server.count.ly', 'app-key').remoteConfigRegisterGlobalCallback(first).remoteConfigRegisterGlobalCallback(second);
+
+    await Countly.initWithConfig(config);
+
+    expect(getNativeInitPayload(nativeModule).remoteConfigGlobalCallback).toBe(true);
+    expect(listeners.map((listener) => listener.eventName)).toContain('remoteConfigGlobalCallback');
+
+    const downloadedValues = { banner: { value: { color: 'red' }, isCurrentUsersData: true }, limit: { value: 5, isCurrentUsersData: true } };
+    emit('remoteConfigGlobalCallback', JSON.stringify({ requestResult: 'SUCCESS', error: null, fullValueUpdate: true, downloadedValues }));
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(first).toHaveBeenCalledWith('SUCCESS', null, true, downloadedValues);
+    expect(second).toHaveBeenCalledWith('SUCCESS', null, true, downloadedValues);
+
+    emit('remoteConfigGlobalCallback', JSON.stringify({ requestResult: 'NETWORK_ISSUE', error: 'no connection', fullValueUpdate: false }));
+
+    expect(first).toHaveBeenLastCalledWith('NETWORK_ISSUE', 'no connection', false, {});
+    expect(second).toHaveBeenCalledTimes(2);
+});
+
+test('a remote config global callback that throws, or a result that cannot be read, does not stop the other callbacks', async () => {
+    const { Countly, CountlyConfig, emit } = loadCountlyBridge();
+    const failing = jest.fn(() => {
+        throw new Error('callback failed');
+    });
+    const second = jest.fn();
+
+    await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key').remoteConfigRegisterGlobalCallback(failing).remoteConfigRegisterGlobalCallback(second));
+
+    expect(() => emit('remoteConfigGlobalCallback', 'not json')).not.toThrow();
+    expect(failing).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+
+    expect(() => emit('remoteConfigGlobalCallback', JSON.stringify({ requestResult: 'ERROR', error: 'server error', fullValueUpdate: true, downloadedValues: {} }))).not.toThrow();
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledWith('ERROR', 'server error', true, {});
+});
+
+test('initWithConfig listens for remote config results only when a global callback is set, and stops when the native init fails', async () => {
+    const withoutCallback = loadCountlyBridge();
+    await withoutCallback.Countly.initWithConfig(new withoutCallback.CountlyConfig('https://server.count.ly', 'app-key'));
+    expect(withoutCallback.listeners.map((listener) => listener.eventName)).not.toContain('remoteConfigGlobalCallback');
+
+    const failingInit = loadCountlyBridge({ nativeOverrides: { init: jest.fn().mockRejectedValue(new Error('native init failed')) } });
+    await failingInit.Countly.initWithConfig(new failingInit.CountlyConfig('https://server.count.ly', 'app-key').remoteConfigRegisterGlobalCallback(jest.fn()));
+    const subscription = failingInit.listeners.find((listener) => listener.eventName === 'remoteConfigGlobalCallback');
+    expect(subscription.removed).toBe(true);
+    expect(failingInit.CountlyState.isInitialized).toBe(false);
+});
+
 test('the JS crash title names the function and only the bundle file name, for debug URLs and embedded bundle paths', async () => {
     global.ErrorUtils = { getGlobalHandler: jest.fn(() => jest.fn()), setGlobalHandler: jest.fn() };
     const parseErrorStack = jest.fn(() => []);

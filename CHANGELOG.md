@@ -30,6 +30,13 @@
 * Added content triggers. While the content zone is entered, an event, view, session, user property, recorded exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with `CountlyConfig.content.disableAutoContentTriggers()`.
 * Added `CountlyConfig.enableRequestCompression()` for sending requests gzip-compressed to servers that support it.
 * Added `CountlyConfig.disableHealthCheck()` for turning off the SDK health check.
+* Added init config options of the underlying Android and iOS SDKs to `CountlyConfig`:
+  * `enableTemporaryDeviceIDMode()` and `enableClearStoredDeviceID()` for the device ID the SDK starts with.
+  * `setEventQueueSizeToSend(threshold)`, `setMaxRequestQueueSize(maxSize)` and `setRequestDropAgeHours(dropAgeHours)` for the event and request queues.
+  * `giveAllConsents()` and `disableLocation()`.
+  * `setMetricOverride(metricOverride)`, `setTrackOrientationChanges(shouldTrackOrientation)`, `setUserProperties(userProperties)` and `setCustomCrashSegmentation(crashSegmentation)`.
+  * `enableRemoteConfigAutomaticTriggers()`, `enableRemoteConfigValueCaching()` and `remoteConfigRegisterGlobalCallback(callback)`, whose callback gets the result of every remote config download.
+  * `sdkInternalLimits.setMaxValueSizePicture(pictureValueSizeLimit)`.
 * Improved journey triggers set in SDK behavior settings. Their events and views now request content immediately, the same way as content triggers.
 
 * Mitigated remote config update issues:

@@ -15,9 +15,28 @@ const config = new CountlyConfig("https://example.invalid", "app-key")
         void level;
     })
     .enableRequestCompression()
-    .setUpdateSessionTimerDelay(60);
+    .setUpdateSessionTimerDelay(60)
+    .enableTemporaryDeviceIDMode()
+    .enableClearStoredDeviceID()
+    .setEventQueueSizeToSend(10)
+    .setMaxRequestQueueSize(500)
+    .setRequestDropAgeHours(24)
+    .giveAllConsents()
+    .disableLocation()
+    .setMetricOverride({ _carrier: "Custom carrier" })
+    .setTrackOrientationChanges(false)
+    .setUserProperties({ name: "Ada", plan: "pro", logins: 3, premium: true, tags: ["a", "b"] })
+    .enableRemoteConfigAutomaticTriggers()
+    .enableRemoteConfigValueCaching()
+    .remoteConfigRegisterGlobalCallback((requestResult, error, fullValueUpdate, downloadedValues) => {
+        const succeeded: boolean = requestResult === "SUCCESS" && error === null && fullValueUpdate;
+        const color: any = downloadedValues.color ? downloadedValues.color.value : null;
+        void succeeded;
+        void color;
+    })
+    .setCustomCrashSegmentation({ build: "beta", attempt: 2, debug: false });
 config.apm.enableAppStartTimeTracking();
-config.sdkInternalLimits.setMaxKeyLength(128);
+config.sdkInternalLimits.setMaxKeyLength(128).setMaxValueSizePicture(2048);
 
 async function useTheSdk(): Promise<void> {
     await Countly.initWithConfig(config);

@@ -135,6 +135,67 @@ test('CountlyConfig setters and nested interfaces persist fluent configuration',
     expect(config.sdkInternalLimits.maxStackTraceLineLength).toBe(220);
 });
 
+test('CountlyConfig keeps the device ID, queue, consent, location, metric, user property, remote config and crash options', () => {
+    const remoteConfigCallback = jest.fn();
+    const metricOverride = { _carrier: 'Custom carrier' };
+    const userProperties = { name: 'Config User', plan: 'pro' };
+    const crashSegmentation = { build: 'beta', attempt: 2 };
+    const config = new CountlyConfig('https://server.count.ly', 'app-key');
+
+    expect(config._temporaryDeviceIDMode).toBe(false);
+    expect(config._clearStoredDeviceID).toBe(false);
+    expect(config._allConsentsGiven).toBe(false);
+    expect(config._locationDisabled).toBe(false);
+    expect(config._remoteConfigAutomaticTriggers).toBe(false);
+    expect(config._remoteConfigValueCaching).toBe(false);
+    expect(config._remoteConfigGlobalCallbacks).toEqual([]);
+    expect(config._trackOrientationChanges).toBeUndefined();
+
+    expect(config.enableTemporaryDeviceIDMode()).toBe(config);
+    expect(config.enableClearStoredDeviceID()).toBe(config);
+    expect(config.setEventQueueSizeToSend(5)).toBe(config);
+    expect(config.setMaxRequestQueueSize(500)).toBe(config);
+    expect(config.setRequestDropAgeHours(24)).toBe(config);
+    expect(config.giveAllConsents()).toBe(config);
+    expect(config.disableLocation()).toBe(config);
+    expect(config.setMetricOverride(metricOverride)).toBe(config);
+    expect(config.setTrackOrientationChanges(false)).toBe(config);
+    expect(config.setUserProperties(userProperties)).toBe(config);
+    expect(config.enableRemoteConfigAutomaticTriggers()).toBe(config);
+    expect(config.enableRemoteConfigValueCaching()).toBe(config);
+    expect(config.remoteConfigRegisterGlobalCallback(remoteConfigCallback)).toBe(config);
+    expect(config.setCustomCrashSegmentation(crashSegmentation)).toBe(config);
+    expect(config.sdkInternalLimits.setMaxValueSizePicture(2048)).toBe(config.sdkInternalLimits);
+
+    expect(config._temporaryDeviceIDMode).toBe(true);
+    expect(config._clearStoredDeviceID).toBe(true);
+    expect(config._eventQueueSizeToSend).toBe(5);
+    expect(config._maxRequestQueueSize).toBe(500);
+    expect(config._requestDropAgeHours).toBe(24);
+    expect(config._allConsentsGiven).toBe(true);
+    expect(config._locationDisabled).toBe(true);
+    expect(config._metricOverride).toEqual(metricOverride);
+    expect(config._trackOrientationChanges).toBe(false);
+    expect(config._userProperties).toEqual(userProperties);
+    expect(config._remoteConfigAutomaticTriggers).toBe(true);
+    expect(config._remoteConfigValueCaching).toBe(true);
+    expect(config._remoteConfigGlobalCallbacks).toEqual([remoteConfigCallback]);
+    expect(config._customCrashSegmentation).toEqual(crashSegmentation);
+    expect(config.sdkInternalLimits.maxValueSizePicture).toBe(2048);
+});
+
+test('remoteConfigRegisterGlobalCallback keeps every function and ignores other values with a warning', () => {
+    const first = jest.fn();
+    const second = jest.fn();
+    const config = new CountlyConfig('https://server.count.ly', 'app-key');
+
+    config.remoteConfigRegisterGlobalCallback(first).remoteConfigRegisterGlobalCallback('not a function').remoteConfigRegisterGlobalCallback(null).remoteConfigRegisterGlobalCallback(second);
+
+    expect(config._remoteConfigGlobalCallbacks).toEqual([first, second]);
+    expect(Logger.w).toHaveBeenCalledTimes(2);
+    expect(Logger.w).toHaveBeenCalledWith('remoteConfigRegisterGlobalCallback, the callback must be a function, ignoring it');
+});
+
 test('giveConsent wraps a single feature name into a list and drops values that are not names', () => {
     expect(new CountlyConfig('https://server.count.ly', 'app-key').giveConsent('sessions').consents).toEqual(['sessions']);
     expect(new CountlyConfig('https://server.count.ly', 'app-key').giveConsent(['events', 3, null, '', 'views']).consents).toEqual(['events', 'views']);

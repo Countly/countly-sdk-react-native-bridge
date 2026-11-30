@@ -306,6 +306,208 @@ test('configToJson sends consents as a list of feature names', () => {
     expect(configToJson(directlyAssigned).consents).toEqual(['crashes']);
 });
 
+test('configToJson sends the device ID, queue, consent, location, metric, user property, remote config and crash options', () => {
+    const { CountlyConfig, configToJson } = loadUtils();
+    const config = new CountlyConfig('https://server.count.ly', 'app-key')
+        .enableClearStoredDeviceID()
+        .setEventQueueSizeToSend(5)
+        .setMaxRequestQueueSize(500)
+        .setRequestDropAgeHours(24)
+        .giveAllConsents()
+        .disableLocation()
+        .setMetricOverride({ _carrier: 'Custom carrier', _device: 'Custom device' })
+        .setTrackOrientationChanges(false)
+        .setUserProperties({ name: 'Config User', plan: 'pro', logins: 3, tags: ['a', 'b'] })
+        .enableRemoteConfigAutomaticTriggers()
+        .enableRemoteConfigValueCaching()
+        .remoteConfigRegisterGlobalCallback(jest.fn())
+        .setCustomCrashSegmentation({ build: 'beta', attempt: 2, debug: false });
+    config.sdkInternalLimits.setMaxValueSizePicture(2048);
+
+    expect(configToJson(config)).toMatchObject({
+        clearStoredDeviceID: true,
+        eventQueueSizeThreshold: 5,
+        maxRequestQueueSize: 500,
+        requestDropAgeHours: 24,
+        enableAllConsents: true,
+        disableLocation: true,
+        metricOverride: { _carrier: 'Custom carrier', _device: 'Custom device' },
+        trackOrientationChanges: false,
+        userProperties: { name: 'Config User', plan: 'pro', logins: 3, tags: ['a', 'b'] },
+        enableRemoteConfigAutomaticTriggers: true,
+        enableRemoteConfigValueCaching: true,
+        remoteConfigGlobalCallback: true,
+        customCrashSegmentation: { build: 'beta', attempt: 2, debug: false },
+        maxValueSizePicture: 2048,
+    });
+});
+
+test('configToJson leaves the new options out when they were not set', () => {
+    const { CountlyConfig, Logger, configToJson } = loadUtils();
+    const json = configToJson(new CountlyConfig('https://server.count.ly', 'app-key'));
+
+    [
+        'deviceID',
+        'clearStoredDeviceID',
+        'eventQueueSizeThreshold',
+        'maxRequestQueueSize',
+        'requestDropAgeHours',
+        'enableAllConsents',
+        'disableLocation',
+        'metricOverride',
+        'trackOrientationChanges',
+        'userProperties',
+        'enableRemoteConfigAutomaticTriggers',
+        'enableRemoteConfigValueCaching',
+        'remoteConfigGlobalCallback',
+        'customCrashSegmentation',
+        'maxValueSizePicture',
+    ].forEach((key) => expect(json).not.toHaveProperty(key));
+    expect(Logger.e).not.toHaveBeenCalled();
+    expect(Logger.w).not.toHaveBeenCalled();
+});
+
+test('configToJson reads undefined and null as an option that was not set', () => {
+    const { CountlyConfig, Logger, configToJson } = loadUtils();
+
+    [undefined, null].forEach((value) => {
+        const json = configToJson(
+            new CountlyConfig('https://server.count.ly', 'app-key')
+                .setEventQueueSizeToSend(value)
+                .setMaxRequestQueueSize(value)
+                .setRequestDropAgeHours(value)
+                .setMetricOverride(value)
+                .setTrackOrientationChanges(value)
+                .setUserProperties(value)
+                .setCustomCrashSegmentation(value),
+        );
+
+        ['eventQueueSizeThreshold', 'maxRequestQueueSize', 'requestDropAgeHours', 'metricOverride', 'trackOrientationChanges', 'userProperties', 'customCrashSegmentation'].forEach((key) => expect(json).not.toHaveProperty(key));
+    });
+    expect(Logger.e).not.toHaveBeenCalled();
+    expect(Logger.w).not.toHaveBeenCalled();
+});
+
+test('configToJson starts in temporary device ID mode only when no device ID is given', () => {
+    const { CountlyConfig, Logger, configToJson } = loadUtils();
+
+    expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').enableTemporaryDeviceIDMode()).deviceID).toBe('TemporaryDeviceID');
+    expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setDeviceID('').enableTemporaryDeviceIDMode()).deviceID).toBe('TemporaryDeviceID');
+    expect(Logger.w).not.toHaveBeenCalled();
+
+    expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setDeviceID('device-1').enableTemporaryDeviceIDMode()).deviceID).toBe('device-1');
+    expect(Logger.w).toHaveBeenCalledWith('init configuration, a device ID is set, so the SDK does not start in temporary device ID mode');
+});
+
+test('configToJson skips queue sizes and a request drop age that are not whole numbers in range, and keeps the options after them', () => {
+    const { CountlyConfig, Logger, configToJson } = loadUtils();
+
+    [0, -1, 1.5, NaN, Infinity, 2147483648, '10', true, {}].forEach((value) => {
+        Logger.e.mockClear();
+        const json = configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setEventQueueSizeToSend(value).setMaxRequestQueueSize(value).disableBackoffMechanism());
+
+        expect(json).not.toHaveProperty('eventQueueSizeThreshold');
+        expect(json).not.toHaveProperty('maxRequestQueueSize');
+        expect(json.disableBackoffMechanism).toBe(true);
+        expect(Logger.e).toHaveBeenCalledTimes(2);
+        expect(Logger.e).toHaveBeenCalledWith(`init configuration, the event queue size to send should be a whole number from 1 to 2147483647, received [${value}] of type '${typeof value}', skipping it`);
+        expect(Logger.e).toHaveBeenCalledWith(`init configuration, the max request queue size should be a whole number from 1 to 2147483647, received [${value}] of type '${typeof value}', skipping it`);
+    });
+
+    [-1, 1.5, NaN, 2147483648, '10', true].forEach((value) => {
+        Logger.e.mockClear();
+        const json = configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setRequestDropAgeHours(value).disableBackoffMechanism());
+
+        expect(json).not.toHaveProperty('requestDropAgeHours');
+        expect(json.disableBackoffMechanism).toBe(true);
+        expect(Logger.e).toHaveBeenCalledTimes(1);
+        expect(Logger.e).toHaveBeenCalledWith(`init configuration, the request drop age should be a whole number of hours from 0 to 2147483647, received [${value}] of type '${typeof value}', skipping it`);
+    });
+
+    Logger.e.mockClear();
+    const limits = configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setEventQueueSizeToSend(1).setMaxRequestQueueSize(2147483647).setRequestDropAgeHours(0));
+    expect(limits).toMatchObject({ eventQueueSizeThreshold: 1, maxRequestQueueSize: 2147483647, requestDropAgeHours: 0 });
+    expect(Logger.e).not.toHaveBeenCalled();
+});
+
+test('configToJson sends only text metric overrides and skips an override without any', () => {
+    const { CountlyConfig, Logger, configToJson } = loadUtils();
+
+    const json = configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setMetricOverride({ _carrier: 'Custom carrier', _density: 3, _locale: '', _os: null, '': 'nameless' }));
+    expect(json.metricOverride).toEqual({ _carrier: 'Custom carrier' });
+    expect(Logger.w).toHaveBeenCalledWith('init configuration, skipping a metric override without a name');
+    expect(Logger.w).toHaveBeenCalledWith("init configuration, skipping the metric override [_density], its value should be a non-empty text, received type 'number'");
+    expect(Logger.w).toHaveBeenCalledWith("init configuration, skipping the metric override [_locale], its value should be a non-empty text, received type 'string'");
+    expect(Logger.w).toHaveBeenCalledWith("init configuration, skipping the metric override [_os], its value should be a non-empty text, received type 'object'");
+
+    [{}, { _density: 3 }, 'carrier', ['_carrier'], 5].forEach((metricOverride) => {
+        Logger.w.mockClear();
+        expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setMetricOverride(metricOverride))).not.toHaveProperty('metricOverride');
+        expect(Logger.w).toHaveBeenCalledWith('init configuration, the metric override should be an object with at least one text value, skipping it');
+    });
+});
+
+test('configToJson sends the orientation tracking choice only when it is true or false', () => {
+    const { CountlyConfig, Logger, configToJson } = loadUtils();
+
+    expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setTrackOrientationChanges(true)).trackOrientationChanges).toBe(true);
+    expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setTrackOrientationChanges(false)).trackOrientationChanges).toBe(false);
+    expect(Logger.e).not.toHaveBeenCalled();
+
+    ['false', 0, {}].forEach((value) => {
+        Logger.e.mockClear();
+        expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setTrackOrientationChanges(value))).not.toHaveProperty('trackOrientationChanges');
+        expect(Logger.e).toHaveBeenCalledWith(`init configuration, the orientation tracking choice should be true or false, received [${value}] of type '${typeof value}', skipping it`);
+    });
+});
+
+test('configToJson sends user properties with supported values, and does not change the given object', () => {
+    const { CountlyConfig, Logger, configToJson } = loadUtils();
+    const userProperties = { org: 'Countly', byear: 1990, premium: true, score: 4.5, tags: ['a', 2, false], skipNull: null, skipUndefined: undefined, skipObject: { nested: true }, skipFunction: () => {} };
+    const given = { ...userProperties };
+
+    const json = configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setUserProperties(userProperties));
+
+    expect(json.userProperties).toEqual({ organization: 'Countly', byear: '1990', premium: true, score: 4.5, tags: ['a', 2, false] });
+    expect(userProperties).toEqual(given);
+    ['skipNull', 'skipUndefined', 'skipObject', 'skipFunction'].forEach((key) => {
+        expect(Logger.w).toHaveBeenCalledWith(expect.stringContaining(`init configuration, skipping the user property [${key}]`));
+    });
+
+    expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setUserProperties({ org: 'Short', organization: 'Countly' })).userProperties).toEqual({ org: 'Short', organization: 'Countly' });
+
+    [{}, { skipNull: null }, 'name', ['name'], 7].forEach((value) => {
+        Logger.w.mockClear();
+        expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setUserProperties(value))).not.toHaveProperty('userProperties');
+        expect(Logger.w).toHaveBeenCalledWith('init configuration, the user properties should be an object with at least one supported value, skipping them');
+    });
+});
+
+test('configToJson sends crash segmentation with text, number and boolean values', () => {
+    const { CountlyConfig, Logger, configToJson } = loadUtils();
+
+    const json = configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setCustomCrashSegmentation({ build: 'beta', attempt: 2, ratio: 0.5, debug: false, skipNull: null, skipList: ['a'], skipNaN: NaN }));
+    expect(json.customCrashSegmentation).toEqual({ build: 'beta', attempt: 2, ratio: 0.5, debug: false });
+    ['skipNull', 'skipList', 'skipNaN'].forEach((key) => {
+        expect(Logger.w).toHaveBeenCalledWith(expect.stringContaining(`init configuration, skipping the crash segment [${key}]`));
+    });
+
+    [{}, { skipNull: null }, 'build', ['build'], 3].forEach((value) => {
+        Logger.w.mockClear();
+        expect(configToJson(new CountlyConfig('https://server.count.ly', 'app-key').setCustomCrashSegmentation(value))).not.toHaveProperty('customCrashSegmentation');
+        expect(Logger.w).toHaveBeenCalledWith('init configuration, the crash segmentation should be an object with at least one text, number or boolean value, skipping it');
+    });
+});
+
+test('configToJson skips a picture value size limit below 1', () => {
+    const { CountlyConfig, Logger, configToJson } = loadUtils();
+    const config = new CountlyConfig('https://server.count.ly', 'app-key');
+    config.sdkInternalLimits.setMaxValueSizePicture(-1);
+
+    expect(configToJson(config)).not.toHaveProperty('maxValueSizePicture');
+    expect(Logger.w).toHaveBeenCalledWith('configToJson, Provided value for maxValueSizePicture is invalid!');
+});
+
 test('configToJson sends the session update timer delay only when one was set', () => {
     const { CountlyConfig, Logger, configToJson } = loadUtils();
 

@@ -54,6 +54,34 @@ class CountlyConfig {
 
     #logListener = null;
 
+    #temporaryDeviceIDMode = false;
+
+    #clearStoredDeviceID = false;
+
+    #eventQueueSizeToSend;
+
+    #maxRequestQueueSize;
+
+    #requestDropAgeHours;
+
+    #allConsentsGiven = false;
+
+    #locationDisabled = false;
+
+    #metricOverride;
+
+    #trackOrientationChanges;
+
+    #userProperties;
+
+    #remoteConfigAutomaticTriggers = false;
+
+    #remoteConfigValueCaching = false;
+
+    #remoteConfigGlobalCallbacks = [];
+
+    #customCrashSegmentation;
+
     constructor(serverURL, appKey) {
         this.serverURL = serverURL;
         this.appKey = appKey;
@@ -166,6 +194,65 @@ class CountlyConfig {
         return this.#logListener;
     }
 
+    get _temporaryDeviceIDMode() {
+        return this.#temporaryDeviceIDMode;
+    }
+
+    get _clearStoredDeviceID() {
+        return this.#clearStoredDeviceID;
+    }
+
+    get _eventQueueSizeToSend() {
+        return this.#eventQueueSizeToSend;
+    }
+
+    get _maxRequestQueueSize() {
+        return this.#maxRequestQueueSize;
+    }
+
+    get _requestDropAgeHours() {
+        return this.#requestDropAgeHours;
+    }
+
+    get _allConsentsGiven() {
+        return this.#allConsentsGiven;
+    }
+
+    get _locationDisabled() {
+        return this.#locationDisabled;
+    }
+
+    get _metricOverride() {
+        return this.#metricOverride;
+    }
+
+    get _trackOrientationChanges() {
+        return this.#trackOrientationChanges;
+    }
+
+    get _userProperties() {
+        return this.#userProperties;
+    }
+
+    get _remoteConfigAutomaticTriggers() {
+        return this.#remoteConfigAutomaticTriggers;
+    }
+
+    get _remoteConfigValueCaching() {
+        return this.#remoteConfigValueCaching;
+    }
+
+    /**
+     * Getter to get the callbacks set with remoteConfigRegisterGlobalCallback
+     */
+    get _remoteConfigGlobalCallbacks() {
+        return this.#remoteConfigGlobalCallbacks;
+    }
+
+    get _customCrashSegmentation() {
+        return this.#customCrashSegmentation;
+    }
+
     /**
      * Method to set the server url
      *
@@ -193,6 +280,68 @@ class CountlyConfig {
      */
     setDeviceID(deviceID) {
         this.deviceID = deviceID;
+        return this;
+    }
+
+    /**
+     * Starts the SDK in temporary device ID mode: requests are stored and not sent until a device ID is set,
+     * for example with Countly.deviceId.setID. A device ID set with setDeviceID takes precedence, and the SDK
+     * then does not start in this mode.
+     *
+     * @returns {CountlyConfig} this
+     */
+    enableTemporaryDeviceIDMode() {
+        this.#temporaryDeviceIDMode = true;
+        return this;
+    }
+
+    /**
+     * Clears the device ID an earlier start stored, so the device ID set with setDeviceID is used. Without one,
+     * Android generates a new device ID on every start, and iOS keeps its generated ID.
+     * Meant for development and testing: in a released app, every start with a new device ID counts as a new user.
+     *
+     * @returns {CountlyConfig} this
+     */
+    enableClearStoredDeviceID() {
+        this.#clearStoredDeviceID = true;
+        return this;
+    }
+
+    /**
+     * Sets how many recorded events make the SDK send them as a request, without waiting for the next session update.
+     * The default is 100. Values that are not a whole number from 1 to 2147483647 are ignored with an error log at init.
+     *
+     * @param {Number} threshold - event count
+     * @returns {CountlyConfig} this
+     */
+    setEventQueueSizeToSend(threshold) {
+        this.#eventQueueSizeToSend = threshold;
+        return this;
+    }
+
+    /**
+     * Sets how many requests the SDK stores while the server cannot be reached. The default is 1000.
+     * When the queue is full, the oldest requests are dropped.
+     * Values that are not a whole number from 1 to 2147483647 are ignored with an error log at init.
+     *
+     * @param {Number} maxSize - request count
+     * @returns {CountlyConfig} this
+     */
+    setMaxRequestQueueSize(maxSize) {
+        this.#maxRequestQueueSize = maxSize;
+        return this;
+    }
+
+    /**
+     * Drops stored requests that are older than the given number of hours instead of sending them.
+     * The default is 0, which keeps requests of any age.
+     * Values that are not a whole number from 0 to 2147483647 are ignored with an error log at init.
+     *
+     * @param {Number} dropAgeHours - age in hours
+     * @returns {CountlyConfig} this
+     */
+    setRequestDropAgeHours(dropAgeHours) {
+        this.#requestDropAgeHours = dropAgeHours;
         return this;
     }
 
@@ -329,6 +478,18 @@ class CountlyConfig {
     }
 
     /**
+     * Sets segmentation that is added to every recorded crash, handled and unhandled.
+     *
+     * @param {Object} crashSegmentation - segment names and their values: texts, numbers or booleans.
+     * Other values are skipped with a warning.
+     * @returns {CountlyConfig} this
+     */
+    setCustomCrashSegmentation(crashSegmentation) {
+        this.#customCrashSegmentation = crashSegmentation;
+        return this;
+    }
+
+    /**
      * Method to set if the consent feature is enabled.
      *
      * If set to true, no feature will work without consent being given.
@@ -361,6 +522,16 @@ class CountlyConfig {
     }
 
     /**
+     * Method to give consent for every feature before init. It has an effect only when consent is required.
+     *
+     * @returns {CountlyConfig} this
+     */
+    giveAllConsents() {
+        this.#allConsentsGiven = true;
+        return this;
+    }
+
+    /**
      * Method to set the user initial location
      *
      * @param {String} locationCountryCode country code e.g 'TR'
@@ -373,6 +544,95 @@ class CountlyConfig {
         this.locationCity = locationCity;
         this.locationGpsCoordinates = locationGpsCoordinates;
         this.locationIpAddress = locationIpAddress;
+        return this;
+    }
+
+    /**
+     * Starts the SDK with location tracking off. A location set with setLocation is then not used.
+     * Countly.setLocation turns location tracking on again.
+     *
+     * @returns {CountlyConfig} this
+     */
+    disableLocation() {
+        this.#locationDisabled = true;
+        return this;
+    }
+
+    /**
+     * Overrides the device metrics the SDK sends when a session begins, or adds custom ones.
+     * An overridden "_app_version" applies to every request in Android, and only to the session metrics in iOS.
+     *
+     * @param {Object} metricOverride - metric names and their text values, for example { _carrier: 'Custom carrier' }.
+     * Values that are not a non-empty text are skipped with a warning.
+     * @returns {CountlyConfig} this
+     */
+    setMetricOverride(metricOverride) {
+        this.#metricOverride = metricOverride;
+        return this;
+    }
+
+    /**
+     * Sets if the SDK records the device orientation. It does by default.
+     *
+     * @param {bool} shouldTrackOrientation - false to stop recording the orientation
+     * @returns {CountlyConfig} this
+     */
+    setTrackOrientationChanges(shouldTrackOrientation) {
+        this.#trackOrientationChanges = shouldTrackOrientation;
+        return this;
+    }
+
+    /**
+     * Sets user properties that the SDK saves and sends right after init.
+     * The keys name, username, email, organization, phone, picture, picturePath, gender and byear set the
+     * properties with these names, and every other key sets a custom property.
+     *
+     * @param {Object} userProperties - user property names and their values: texts, numbers, booleans, or lists of those.
+     * Other values are skipped with a warning.
+     * @returns {CountlyConfig} this
+     */
+    setUserProperties(userProperties) {
+        this.#userProperties = userProperties;
+        return this;
+    }
+
+    /**
+     * Lets the SDK download all remote config values by itself, for example after init and after a device ID change.
+     * Use remoteConfigRegisterGlobalCallback to learn when the values arrive.
+     *
+     * @returns {CountlyConfig} this
+     */
+    enableRemoteConfigAutomaticTriggers() {
+        this.#remoteConfigAutomaticTriggers = true;
+        return this;
+    }
+
+    /**
+     * Keeps the downloaded remote config values readable after the device ID changes without a merge, until the
+     * next download replaces them. Without it, they are cleared.
+     *
+     * @returns {CountlyConfig} this
+     */
+    enableRemoteConfigValueCaching() {
+        this.#remoteConfigValueCaching = true;
+        return this;
+    }
+
+    /**
+     * Registers a callback that is called after every remote config download, also the automatic ones.
+     * It can be called several times to register several callbacks.
+     *
+     * @param {function(string, string | null, boolean, Object)} callback - called with the request result
+     * ("SUCCESS", "NETWORK_ISSUE" or "ERROR"), the error message or null, true when all values were downloaded
+     * and false for a download of some keys, and the downloaded values as { key: { value, isCurrentUsersData } }
+     * @returns {CountlyConfig} this
+     */
+    remoteConfigRegisterGlobalCallback(callback) {
+        if (typeof callback !== "function") {
+            L.w("remoteConfigRegisterGlobalCallback, the callback must be a function, ignoring it");
+            return this;
+        }
+        this.#remoteConfigGlobalCallbacks.push(callback);
         return this;
     }
 
