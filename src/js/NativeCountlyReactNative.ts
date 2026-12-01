@@ -14,7 +14,6 @@ export interface Spec extends TurboModule {
     getCurrentDeviceId(): Promise<string>;
     getDeviceIDType(): Promise<string>;
     changeDeviceId(args: Array<string>): void;
-    setHttpPostForced(args: Array<boolean>): void;
     pinnedCertificates(args: Array<string>): void;
     setLocation(args: Array<number>): void;
     disableLocation(): void;
@@ -24,13 +23,12 @@ export interface Spec extends TurboModule {
     startSession(): void;
     updateSession(): void;
     endSession(): void;
-    logJSException(err: string, message: string, stack: string): void;
+    logJSException(err: string, message: string, stack: string, isFatal: boolean): void;
     setCustomCrashSegments(args: Array<UnsafeObject>): void;
     recordEvent(args: UnsafeObject): void;
     startEvent(args: Array<string>): void;
     cancelEvent(args: Array<string>): void;
     endEvent(args: UnsafeObject): void;
-    recordView(args: Array<SegmentationArg>): void;
     startAutoStoppedView(args: Array<SegmentationArg>): Promise<string | null>;
     startView(args: Array<SegmentationArg>): Promise<string | null>;
     stopViewWithName(args: Array<SegmentationArg>): void;
@@ -45,6 +43,7 @@ export interface Spec extends TurboModule {
     setUserData(args: Array<UnsafeObject>): Promise<void>;
     sendPushToken(args: Array<string>): void;
     registerForNotification(args: Array<UnsafeObject>): void;
+    registerForNotificationOpened(args: Array<UnsafeObject>): void;
     askForNotificationPermission(args: Array<UnsafeObject>): void;
     userData_setProperty(args: Array<UnsafeObject>): Promise<void>;
     userData_increment(args: Array<string>): Promise<void>;
@@ -76,7 +75,6 @@ export interface Spec extends TurboModule {
     updateRemoteConfigForKeysOnly(args: Array<UnsafeObject>, callback: () => void): void;
     updateRemoteConfigExceptKeys(args: Array<UnsafeObject>, callback: () => void): void;
     getRemoteConfigValueForKey(args: Array<string>, callback: () => void): void;
-    getRemoteConfigValueForKeyP(keyName: string): Promise<UnsafeObject>;
     remoteConfigClearValues(): Promise<void>;
     showStarRating(args: Array<string>, callback: () => void): void;
     presentRatingWidgetWithID(args: Array<string>): void;
@@ -90,6 +88,14 @@ export interface Spec extends TurboModule {
     presentFeedbackWidget(args: Array<string>): Promise<void>;
     replaceAllAppKeysInQueueWithCurrentAppKey(): void;
     removeDifferentAppKeysFromQueue(): void;
+    /** Sends the requests to the server URL in args[0] from now on. */
+    changeServerUrl(args: Array<string>): void;
+    /** Reports to the app whose key is in args[0] from now on. */
+    changeAppKey(args: Array<string>): void;
+    /** Deletes the stored requests and the recorded events that are not in a request yet. */
+    flushQueues(): void;
+    /** Packs the recorded events into a request and starts sending the stored requests now. */
+    attemptToSendStoredRequests(): void;
     setEventSendThreshold(args: Array<number>): void;
     addCustomNetworkRequestHeaders(args: Array<string>): void;
     startTrace(args: Array<string>): void;

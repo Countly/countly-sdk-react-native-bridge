@@ -16,23 +16,22 @@ isInitialized(Promise promise)
 getCurrentDeviceId(Promise promise)
 getDeviceIDType(Promise promise)
 changeDeviceId(ReadableArray args)
-setHttpPostForced(ReadableArray args)
 pinnedCertificates(ReadableArray args)
 setLocation(ReadableArray args)
 disableLocation()
 addCrashLog(ReadableArray args)
 logException(ReadableArray args)
-logJSException(String err, String message, String stack)
+logJSException(String err, String message, String stack, boolean isFatal)
 setCustomCrashSegments(ReadableArray args)
 recordEvent(ReadableMap args)
 startEvent(ReadableArray args)
 cancelEvent(ReadableArray args)
 endEvent(ReadableMap args)
-recordView(ReadableArray args)
 setUserData(ReadableArray args, Promise promise)
 sendPushToken(ReadableArray args)
 onNotification(Map<String, String> notification)
 registerForNotification(ReadableArray args)
+registerForNotificationOpened(ReadableArray args)
 askForNotificationPermission(ReadableArray args)
 userData_setProperty(ReadableArray args, Promise promise)
 userData_increment(ReadableArray args, Promise promise)
@@ -64,7 +63,6 @@ remoteConfigUpdate(ReadableArray args, final Callback myCallback)
 updateRemoteConfigForKeysOnly(ReadableArray args, final Callback myCallback)
 updateRemoteConfigExceptKeys(ReadableArray args, final Callback myCallback)
 getRemoteConfigValueForKey(ReadableArray args, final Callback myCallback)
-getRemoteConfigValueForKeyP(String keyName, Promise promise)
 remoteConfigClearValues(Promise promise)
 showStarRating(ReadableArray args, final Callback callback)
 presentRatingWidgetWithID(ReadableArray args)
@@ -141,11 +139,6 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     }
 
     @Override
-    public void setHttpPostForced(ReadableArray args) {
-        this.impl.setHttpPostForced(args);
-    }
-
-    @Override
     public void pinnedCertificates(ReadableArray args) {
         this.impl.pinnedCertificates(args);
     }
@@ -191,8 +184,8 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     }
 
     @Override
-    public void logJSException(String err, String message, String stack) {
-        this.impl.logJSException(err, message, stack);
+    public void logJSException(String err, String message, String stack, boolean isFatal) {
+        this.impl.logJSException(err, message, stack, isFatal);
     }
 
     @Override
@@ -218,11 +211,6 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     @Override
     public void endEvent(ReadableMap args) {
         this.impl.endEvent(args);
-    }
-
-    @Override
-    public void recordView(ReadableArray args) {
-        this.impl.recordView(args);
     }
 
     @Override
@@ -297,6 +285,16 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     @Override
     public void registerForNotification(ReadableArray args) {
         this.impl.registerForNotification(args);
+    }
+
+    /**
+     * Starts delivering push notification taps to JS.
+     *
+     * @param args unused
+     */
+    @Override
+    public void registerForNotificationOpened(ReadableArray args) {
+        this.impl.registerForNotificationOpened(args);
     }
 
     @Override
@@ -455,11 +453,6 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     }
 
     @Override
-    public void getRemoteConfigValueForKeyP(String keyName, Promise promise) {
-        this.impl.getRemoteConfigValueForKeyP(keyName, promise);
-    }
-
-    @Override
     public void remoteConfigClearValues(Promise promise) {
         this.impl.remoteConfigClearValues(promise);
     }
@@ -521,6 +514,42 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     @Override
     public void removeDifferentAppKeysFromQueue() {
         this.impl.removeDifferentAppKeysFromQueue();
+    }
+
+    /**
+     * Sends the requests to another server from now on.
+     *
+     * @param args the new server URL at index 0
+     */
+    @Override
+    public void changeServerUrl(ReadableArray args) {
+        this.impl.changeServerUrl(args);
+    }
+
+    /**
+     * Reports to another app from now on.
+     *
+     * @param args the app key of the new app at index 0
+     */
+    @Override
+    public void changeAppKey(ReadableArray args) {
+        this.impl.changeAppKey(args);
+    }
+
+    /**
+     * Deletes the stored requests and the recorded events that are not in a request yet.
+     */
+    @Override
+    public void flushQueues() {
+        this.impl.flushQueues();
+    }
+
+    /**
+     * Packs the recorded events into a request and starts sending the stored requests now.
+     */
+    @Override
+    public void attemptToSendStoredRequests() {
+        this.impl.attemptToSendStoredRequests();
     }
 
     @Override

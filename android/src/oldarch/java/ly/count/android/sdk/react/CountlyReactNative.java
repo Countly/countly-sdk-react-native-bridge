@@ -58,11 +58,6 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     }
 
     @ReactMethod
-    public void setHttpPostForced(ReadableArray args) {
-        this.impl.setHttpPostForced(args);
-    }
-
-    @ReactMethod
     public void pinnedCertificates(ReadableArray args) {
         this.impl.pinnedCertificates(args);
     }
@@ -108,8 +103,8 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     }
 
     @ReactMethod
-    public void logJSException(String err, String message, String stack) {
-        this.impl.logJSException(err, message, stack);
+    public void logJSException(String err, String message, String stack, boolean isFatal) {
+        this.impl.logJSException(err, message, stack, isFatal);
     }
 
     @ReactMethod
@@ -135,11 +130,6 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     @ReactMethod
     public void endEvent(ReadableMap args) {
         this.impl.endEvent(args);
-    }
-
-    @ReactMethod
-    public void recordView(ReadableArray args) {
-        this.impl.recordView(args);
     }
 
     @ReactMethod
@@ -214,6 +204,16 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     @ReactMethod
     public void registerForNotification(ReadableArray args) {
         this.impl.registerForNotification(args);
+    }
+
+    /**
+     * Starts delivering push notification taps to JS.
+     *
+     * @param args unused
+     */
+    @ReactMethod
+    public void registerForNotificationOpened(ReadableArray args) {
+        this.impl.registerForNotificationOpened(args);
     }
 
     @ReactMethod
@@ -373,11 +373,6 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     }
 
     @ReactMethod
-    public void getRemoteConfigValueForKeyP(String keyName, Promise promise) {
-        this.impl.getRemoteConfigValueForKeyP(keyName, promise);
-    }
-
-    @ReactMethod
     public void remoteConfigClearValues(Promise promise) {
         this.impl.remoteConfigClearValues(promise);
     }
@@ -440,6 +435,42 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     @ReactMethod
     public void removeDifferentAppKeysFromQueue() {
         this.impl.removeDifferentAppKeysFromQueue();
+    }
+
+    /**
+     * Sends the requests to another server from now on.
+     *
+     * @param args the new server URL at index 0
+     */
+    @ReactMethod
+    public void changeServerUrl(ReadableArray args) {
+        this.impl.changeServerUrl(args);
+    }
+
+    /**
+     * Reports to another app from now on.
+     *
+     * @param args the app key of the new app at index 0
+     */
+    @ReactMethod
+    public void changeAppKey(ReadableArray args) {
+        this.impl.changeAppKey(args);
+    }
+
+    /**
+     * Deletes the stored requests and the recorded events that are not in a request yet.
+     */
+    @ReactMethod
+    public void flushQueues() {
+        this.impl.flushQueues();
+    }
+
+    /**
+     * Packs the recorded events into a request and starts sending the stored requests now.
+     */
+    @ReactMethod
+    public void attemptToSendStoredRequests() {
+        this.impl.attemptToSendStoredRequests();
     }
 
     @ReactMethod

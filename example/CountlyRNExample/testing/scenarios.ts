@@ -1,7 +1,9 @@
 import Countly from "countly-sdk-react-native-bridge";
+import CountlyConfig from "countly-sdk-react-native-bridge/CountlyConfig";
+import { PUSH_NOTIFICATIONS_AVAILABLE } from "countly-sdk-react-native-bridge/CountlyFlavor";
 import { Platform } from "react-native";
 
-import { createCountlyConfig } from "../Configuration";
+import { COUNTLY_APP_KEY, COUNTLY_SERVER_URL, createCountlyConfig } from "../Configuration";
 import {
     assertCondition,
     enableRequestCapture,
@@ -14,7 +16,7 @@ import {
     parseQueryEntry,
     safeParseJson,
     takeAppendedEntries,
-    waitForCapturedRequestGrowth,
+    waitForCapturedRequest,
     waitForEventGrowth,
     waitForRequestGrowth,
 } from "./helpers";
@@ -73,6 +75,7 @@ function createStableEventQueueConfig() {
 }
 
 const MANUAL_SESSION_TEST_SERVER_URL = "https://127.0.0.1:1";
+const OFFLINE_QUEUE_SERVER_URL = "https://127.0.0.1:1";
 const MANUAL_SESSION_UPDATE_DELAY_MS = 1200;
 
 function createManualSessionRequestOrderConfig() {
@@ -113,6 +116,13 @@ function isManualSessionRequest(params: Record<string, string>) {
         return true;
     }
 
+    return isSessionUpdateRequest(params);
+}
+
+/**
+ * Tells whether the request parameters are a session update: a session duration in a request that neither begins nor ends a session.
+ */
+function isSessionUpdateRequest(params: Record<string, string>) {
     return params.session_duration !== undefined && !params.begin_session && !params.end_session;
 }
 
@@ -206,10 +216,7 @@ function createManualSessionScenario() {
                 `Expected 3 queued session requests, received ${sessionRequests.length}. Session entries: ${sessionRequestEntries.join(" | ")}. Appended queue entries: ${appendedRequests.join(" | ")}. Full queue: ${finalRequestQueue.join(" | ")}`
             );
             assertCondition(sessionRequests[0].params.begin_session === "1", "First queued session request is not a begin_session request.");
-            assertCondition(
-                sessionRequests[1].params.session_duration !== undefined && !sessionRequests[1].params.begin_session && !sessionRequests[1].params.end_session,
-                "Second queued session request should be a session update request."
-            );
+            assertCondition(isSessionUpdateRequest(sessionRequests[1].params), "Second queued session request should be a session update request.");
             assertCondition(sessionRequests[2].params.end_session === "1", "Third queued session request is not an end_session request.");
 
             return {
@@ -442,10 +449,11 @@ function createCachedUserPropertyFlushOnEventScenario() {
     return {
         id: "cached-user-property-flush-on-event",
         title: "Cached User Property Flush Behavior",
-        description: "Checks that a cached user property stays out of both native queues until a supported flush path moves it into the request queue.",
+        description: "Checks that a cached user property stays out of both native queues until an event is recorded, which saves it first, so the event reaches the server after it.",
         async run() {
             await haltBridgeForScenario();
 
+            // On iOS the event goes into the request queue at once, so the order of the two requests can be checked too.
             prepareIOSEventQueueRequestFallback();
             await Countly.initWithConfig(createStableEventQueueConfig());
             const baselineRequestQueue = await getStableRequestQueue();
@@ -467,36 +475,6 @@ function createCachedUserPropertyFlushOnEventScenario() {
 
             Countly.events.recordEvent("flushes-cached-user-property", { source: "integration-testing" });
 
-            if (isIOSEventQueueFallbackEnabled()) {
-                const requestQueueAfterEvent = await waitForRequestGrowth(baselineRequestQueue, 1);
-                const appendedRequestsAfterEvent = takeAppendedEntries(baselineRequestQueue, requestQueueAfterEvent);
-                const eventRequest = findLastRequestWithEventName(appendedRequestsAfterEvent, "flushes-cached-user-property");
-                const cachedUserPropertyRequestAfterEvent = findLastRequestWithCustomUserProperty(appendedRequestsAfterEvent, "cached_before_event");
-
-                assertCondition(eventRequest !== null, "Expected recording an event to flush the event into the iOS request queue, but no matching event request was appended.");
-                assertCondition(cachedUserPropertyRequestAfterEvent === null, "Expected the cached user property to remain unsent on iOS until explicit save, but a user_details request was appended with the event.");
-
-                await Countly.userDataBulk.save();
-
-                const finalRequestQueue = await waitForRequestGrowth(requestQueueAfterEvent, 1);
-                const finalEventQueue = await getStableEventQueue();
-                const appendedRequestsAfterSave = takeAppendedEntries(requestQueueAfterEvent, finalRequestQueue);
-                const cachedUserPropertyRequest = findLastRequestWithCustomUserProperty(appendedRequestsAfterSave, "cached_before_event");
-                const customUserDetails = getCustomUserDetails(cachedUserPropertyRequest);
-
-                assertCondition(cachedUserPropertyRequest !== null, "Expected explicit save to flush the cached user property into the iOS request queue, but no matching user_details request was appended.");
-                assertCondition(customUserDetails?.cached_before_event === "cached-value", `Expected cached user property value 'cached-value', received '${customUserDetails?.cached_before_event || ""}'.`);
-
-                return {
-                    summary: "On iOS, the cached user property stayed local through the event flush and moved into the request queue only after explicit save.",
-                    details: [
-                        `Event request: ${eventRequest?.entry || ""}`,
-                        `User details request after save: ${cachedUserPropertyRequest?.entry || ""}`,
-                        `Event queue size after save: ${finalEventQueue.length}`,
-                    ],
-                };
-            }
-
             await waitForRequestGrowth(baselineRequestQueue, 1);
             const finalRequestQueue = await getStableRequestQueue();
             const finalEventQueue = await getStableEventQueue();
@@ -504,14 +482,22 @@ function createCachedUserPropertyFlushOnEventScenario() {
             const appendedEvents = takeAppendedEntries(baselineEventQueue, finalEventQueue);
             const cachedUserPropertyRequest = findLastRequestWithCustomUserProperty(appendedRequests, "cached_before_event");
             const customUserDetails = getCustomUserDetails(cachedUserPropertyRequest);
+            const eventRequest = findLastRequestWithEventName(appendedRequests, "flushes-cached-user-property");
 
-            assertCondition(cachedUserPropertyRequest !== null, "Expected recording an event to flush the cached user property into the request queue, but no matching user_details request was appended.");
+            assertCondition(cachedUserPropertyRequest !== null, "Expected recording an event to save the cached user property first, but no matching user_details request was appended.");
             assertCondition(customUserDetails?.cached_before_event === "cached-value", `Expected cached user property value 'cached-value', received '${customUserDetails?.cached_before_event || ""}'.`);
+            if (eventRequest !== null && cachedUserPropertyRequest !== null) {
+                assertCondition(
+                    appendedRequests.indexOf(cachedUserPropertyRequest.entry) < appendedRequests.indexOf(eventRequest.entry),
+                    `Expected the user_details request before the event request. Appended requests: ${appendedRequests.join(" | ")}`,
+                );
+            }
 
             return {
-                summary: "Recording an event flushed the previously cached user property into the request queue.",
+                summary: "Recording an event saved the previously cached user property first.",
                 details: [
                     `User details request: ${cachedUserPropertyRequest?.entry || ""}`,
+                    `Event request: ${eventRequest?.entry || "still in the event queue"}`,
                     `Request queue growth after event: ${appendedRequests.length}`,
                     `Event queue growth after event: ${appendedEvents.length}`,
                 ],
@@ -710,9 +696,10 @@ function createServerConfigDirectScenario() {
             const baselineCapturedRequests = await getStableCapturedRequests();
             await Countly.initWithConfig(createCountlyConfig());
 
-            const finalCapturedRequests = await waitForCapturedRequestGrowth(baselineCapturedRequests, 1);
+            const isServerConfigRequest = (request: { requestData?: string }) => (request.requestData || "").includes("method=sc");
+            const finalCapturedRequests = await waitForCapturedRequest(baselineCapturedRequests, isServerConfigRequest);
             const appendedRequests = takeAppendedEntries(baselineCapturedRequests, finalCapturedRequests);
-            const serverConfigRequest = findLastCapturedRequest(appendedRequests, (request) => (request.requestData || "").includes("method=sc"));
+            const serverConfigRequest = findLastCapturedRequest(appendedRequests, isServerConfigRequest);
 
             assertCondition(serverConfigRequest !== null, "Expected init to generate a direct server configuration request, but none was captured.");
             assertCondition((serverConfigRequest?.customEndpoint || serverConfigRequest?.path || "").includes("/o/sdk"), `Expected server config request to target '/o/sdk', received '${serverConfigRequest?.customEndpoint || serverConfigRequest?.path || ""}'.`);
@@ -742,12 +729,13 @@ function createRemoteConfigDirectScenario() {
 
             await Countly.remoteConfig.update();
 
-            const finalCapturedRequests = await waitForCapturedRequestGrowth(baselineCapturedRequests, 1);
-            const appendedRequests = takeAppendedEntries(baselineCapturedRequests, finalCapturedRequests);
-            const remoteConfigRequest = findLastCapturedRequest(appendedRequests, (request) => {
+            const isRemoteConfigRequest = (request: { requestData?: string }) => {
                 const requestData = request.requestData || "";
                 return requestData.includes("method=rc") || requestData.includes("method=fetch_remote_config");
-            });
+            };
+            const finalCapturedRequests = await waitForCapturedRequest(baselineCapturedRequests, isRemoteConfigRequest);
+            const appendedRequests = takeAppendedEntries(baselineCapturedRequests, finalCapturedRequests);
+            const remoteConfigRequest = findLastCapturedRequest(appendedRequests, isRemoteConfigRequest);
 
             assertCondition(remoteConfigRequest !== null, "Expected remoteConfigUpdate to generate a direct request, but none was captured.");
             assertCondition((remoteConfigRequest?.customEndpoint || remoteConfigRequest?.path || "").includes("/o/sdk"), `Expected remote config request to target '/o/sdk', received '${remoteConfigRequest?.customEndpoint || remoteConfigRequest?.path || ""}'.`);
@@ -758,6 +746,934 @@ function createRemoteConfigDirectScenario() {
                     `Captured direct requests: ${appendedRequests.length}`,
                     `Remote config request: ${JSON.stringify(remoteConfigRequest)}`,
                 ],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Returns the last queued request that has a parameter containing the given text, or null.
+ */
+function findLastRequestContaining(entries: string[], expectedText: string) {
+    const parsedEntries = parseQueueRequests(entries);
+
+    for (let index = parsedEntries.length - 1; index >= 0; index -= 1) {
+        if (Object.values(parsedEntries[index].params).some((value) => value.includes(expectedText))) {
+            return parsedEntries[index];
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Polls the request queue until the requests appended after the baseline satisfy the given check, or the timeout passes.
+ */
+async function waitForAppendedRequests(baselineQueue: string[], isComplete: (appendedRequests: string[]) => boolean, timeoutMs: number) {
+    const startedAt = Date.now();
+    let currentQueue = baselineQueue;
+
+    while (Date.now() - startedAt < timeoutMs) {
+        currentQueue = await Countly.test.getRequestQueue();
+        if (isComplete(takeAppendedEntries(baselineQueue, currentQueue))) {
+            break;
+        }
+        await sleep(500);
+    }
+
+    return currentQueue;
+}
+
+/**
+ * Polls the request queue until a request appended after the baseline contains the given text, or the timeout passes.
+ */
+async function waitForRequestContaining(baselineQueue: string[], expectedText: string, timeoutMs: number) {
+    return waitForAppendedRequests(baselineQueue, (appendedRequests) => findLastRequestContaining(appendedRequests, expectedText) !== null, timeoutMs);
+}
+
+/**
+ * Creates a config whose server cannot be reached, so recorded requests stay in the native request queue for inspection.
+ * It starts from the example config, which uses manual sessions, unless another base config is given.
+ */
+function createOfflineQueueConfig(baseConfig: CountlyConfig = createCountlyConfig()) {
+    return baseConfig.setServerURL(OFFLINE_QUEUE_SERVER_URL).setRequestTimeoutDuration(1).disableSDKBehaviorSettingsUpdates();
+}
+
+/**
+ * Creates an offline config and sets the event threshold to 1, so each recorded event moves into the request queue at once.
+ */
+function createRequestQueueEventConfig() {
+    Countly.setEventSendThreshold(1);
+    return createOfflineQueueConfig();
+}
+
+/**
+ * Scenario: an empty device ID at init gives an SDK generated ID instead of the text "null".
+ */
+function createEmptyDeviceIdScenario() {
+    return {
+        id: "empty-device-id-generated",
+        title: "Empty Device ID Is Generated",
+        description: "Starts the SDK with an empty device ID and checks that the SDK generates its own ID instead of using the text 'null'.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createCountlyConfig().setDeviceID(""));
+            const deviceId = await Countly.deviceId.getID();
+            const deviceIdType = await Countly.deviceId.getType();
+
+            assertCondition(typeof deviceId === "string" && deviceId.length > 0 && deviceId !== "null", `Expected an SDK generated device ID, received '${deviceId}'.`);
+            assertCondition(deviceIdType === "SDK_GENERATED", `Expected device ID type SDK_GENERATED, received '${deviceIdType}'.`);
+
+            return {
+                summary: "An empty device ID at init gives an SDK generated device ID.",
+                details: [`Device ID: ${deviceId}`, `Device ID type: ${deviceIdType}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: a push config with only the token type set no longer skips the start-up settings after it.
+ */
+function createPartialPushConfigScenario() {
+    return {
+        id: "partial-push-config-keeps-later-settings",
+        title: "Partial Push Config Keeps Later Settings",
+        description: "Sets only the push token type, then checks that a later start-up setting (global view segmentation) still reaches recorded views.",
+        async run() {
+            await haltBridgeForScenario();
+
+            const config = createRequestQueueEventConfig()
+                .setPushTokenType(Countly.messagingMode.DEVELOPMENT)
+                .setGlobalViewSegmentation({ e2e_partial_push: "kept" });
+            await Countly.initWithConfig(config);
+            const baselineQueue = await getStableRequestQueue();
+
+            await Countly.views.startAutoStoppedView("Partial Push Config View");
+
+            const finalQueue = await waitForRequestGrowth(baselineQueue, 1);
+            const appendedRequests = takeAppendedEntries(baselineQueue, finalQueue);
+            const { eventPayload, request } = findLastEventPayload(appendedRequests, "[CLY]_view");
+            const segmentation = eventPayload?.segmentation || eventPayload?.seg || {};
+
+            assertCondition(request !== null, `Expected a view event request, received: ${appendedRequests.join(" | ")}`);
+            assertCondition(segmentation.e2e_partial_push === "kept", `Expected the global view segmentation set after the push options, received '${JSON.stringify(segmentation)}'.`);
+
+            return {
+                summary: "A partial push config no longer skips the start-up settings after it.",
+                details: [`View request: ${request?.entry || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: a single consent name at init is applied as a one-entry list.
+ */
+function createSingleConsentScenario() {
+    return {
+        id: "single-consent-name-at-init",
+        title: "Single Consent Name At Init",
+        description: "Requires consent and gives a single consent name instead of a list at init, then checks that the consented event is recorded and the app keeps running.",
+        async run() {
+            await haltBridgeForScenario();
+
+            const config = createRequestQueueEventConfig().setRequiresConsent(true).giveConsent("events");
+            await Countly.initWithConfig(config);
+            const baselineQueue = await getStableRequestQueue();
+
+            Countly.events.recordEvent("e2e_single_consent");
+
+            const finalQueue = await waitForRequestGrowth(baselineQueue, 1);
+            const appendedRequests = takeAppendedEntries(baselineQueue, finalQueue);
+            const request = findLastRequestWithEventName(appendedRequests, "e2e_single_consent");
+
+            assertCondition(request !== null, `Expected the consented event in the request queue, received: ${appendedRequests.join(" | ")}`);
+
+            return {
+                summary: "A single consent name at init is applied as a one-entry list.",
+                details: [`Event request: ${request?.entry || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: direct and indirect attribution given as objects, at init and at runtime, reach the request queue.
+ */
+function createAttributionShapesScenario() {
+    return {
+        id: "attribution-object-shapes",
+        title: "Attribution With Objects",
+        description: "Records direct attribution with campaign data as an object and indirect attribution as an object, at init and at runtime, and checks both reach the request queue.",
+        async run() {
+            await haltBridgeForScenario();
+
+            const config = createOfflineQueueConfig()
+                .recordDirectAttribution("countly", { cid: "e2e-init-cid", cuid: "e2e-init-cuid" })
+                .recordIndirectAttribution({ adid: "e2e-init-adid" });
+            await Countly.initWithConfig(config);
+            const baselineQueue = await getStableRequestQueue();
+
+            Countly.recordDirectAttribution("countly", { cid: "e2e-runtime-cid", cuid: "e2e-runtime-cuid" });
+            Countly.recordIndirectAttribution({ adid: "e2e-runtime-adid", count: 3 });
+
+            const finalQueue = await waitForRequestGrowth(baselineQueue, 2);
+            const allRequests = finalQueue;
+            const initDirect = findLastRequestContaining(allRequests, "e2e-init-cid");
+            const initIndirect = findLastRequestContaining(allRequests, "e2e-init-adid");
+            const runtimeDirect = findLastRequestContaining(allRequests, "e2e-runtime-cid");
+            const runtimeIndirect = findLastRequestContaining(allRequests, "e2e-runtime-adid");
+
+            assertCondition(initDirect !== null, `Expected the init direct attribution in the queue, received: ${allRequests.join(" | ")}`);
+            assertCondition(initIndirect !== null, `Expected the init indirect attribution in the queue, received: ${allRequests.join(" | ")}`);
+            assertCondition(runtimeDirect !== null, `Expected the runtime direct attribution in the queue, received: ${allRequests.join(" | ")}`);
+            assertCondition(runtimeIndirect !== null, `Expected the runtime indirect attribution in the queue, received: ${allRequests.join(" | ")}`);
+
+            return {
+                summary: "Attribution data given as objects is sent instead of crashing the app.",
+                details: [
+                    `Init direct: ${initDirect?.entry || ""}`,
+                    `Init indirect: ${initIndirect?.entry || ""}`,
+                    `Runtime direct: ${runtimeDirect?.entry || ""}`,
+                    `Runtime indirect: ${runtimeIndirect?.entry || ""}`,
+                ],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: calls before init and wrong-type inputs are refused with a message instead of crashing the app.
+ */
+function createCallsBeforeInitScenario() {
+    return {
+        id: "calls-before-init-are-refused",
+        title: "Calls Before Init And Wrong Inputs",
+        description: "Calls recordMetrics before init and passes wrong-type inputs, and checks the calls are refused with a message instead of crashing the app.",
+        async run() {
+            await haltBridgeForScenario();
+
+            const metricsMessage = Countly.recordMetrics({ e2e_metric: "early" });
+            const thresholdMessage = Countly.setEventSendThreshold(10.5);
+
+            await Countly.initWithConfig(createCountlyConfig());
+            const consentMessage = Countly.giveConsent(undefined as unknown as string[]);
+            const incrementMessage = await Countly.userData.incrementBy("e2e_score", 3e9);
+
+            assertCondition(metricsMessage === "'init' must be called before 'recordMetrics'", `Expected recordMetrics to be refused before init, received '${metricsMessage}'.`);
+            assertCondition(typeof thresholdMessage === "string" && thresholdMessage.includes("whole number"), `Expected a decimal event threshold to be refused, received '${thresholdMessage}'.`);
+            assertCondition(typeof consentMessage === "string", `Expected giveConsent without a list to be refused, received '${consentMessage}'.`);
+            assertCondition(typeof incrementMessage === "string" && incrementMessage.includes("whole number"), `Expected an out-of-range increment to be refused, received '${incrementMessage}'.`);
+
+            return {
+                summary: "Early and wrong-type calls are refused with a message and the app keeps running.",
+                details: [`recordMetrics: ${metricsMessage}`, `setEventSendThreshold: ${thresholdMessage}`, `giveConsent: ${consentMessage}`, `incrementBy: ${incrementMessage}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: profile math refuses decimals, keeps whole numbers, and numeric profile values keep their digits.
+ */
+function createUserProfileNumbersScenario() {
+    return {
+        id: "user-profile-numbers",
+        title: "User Profile Numbers",
+        description: "Refuses a decimal increment, sends a whole-number increment, and checks that a numeric phone number is sent without exponent notation.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig());
+            const baselineQueue = await getStableRequestQueue();
+
+            const decimalMessage = await Countly.userData.incrementBy("e2e_score", 2.5);
+            await Countly.userDataBulk.incrementBy("e2e_score", 3);
+            await Countly.userDataBulk.setUserProperties({ phone: 5551234567 } as any);
+            await Countly.userDataBulk.save();
+
+            // iOS sends the named fields and the custom changes as two user_details requests, Android as one.
+            await waitForRequestContaining(baselineQueue, "e2e_score", 5000);
+            const finalQueue = await waitForRequestContaining(baselineQueue, "5551234567", 5000);
+            const userDetailsRequests = parseQueueRequests(takeAppendedEntries(baselineQueue, finalQueue)).filter((request) => request.params.user_details);
+            const userDetailsList = userDetailsRequests.map((request) => safeParseJson(request.params.user_details) || {});
+            const increment = userDetailsList.map((details) => details?.custom?.e2e_score?.$inc).find((value) => value !== undefined);
+            const phone = userDetailsList.map((details) => details?.phone).find((value) => value !== undefined);
+
+            assertCondition(typeof decimalMessage === "string" && decimalMessage.includes("whole number"), `Expected the decimal increment to be refused, received '${decimalMessage}'.`);
+            assertCondition(Number(increment) === 3, `Expected $inc 3 for e2e_score, received '${userDetailsRequests.map((request) => request.params.user_details).join(" | ")}'.`);
+            assertCondition(String(phone) === "5551234567", `Expected phone '5551234567', received '${phone}'.`);
+
+            return {
+                summary: "Profile math keeps whole numbers and numeric phone numbers keep their digits.",
+                details: userDetailsRequests.map((request) => `User details request: ${request.entry}`),
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: logException accepts an Error object and a null segment value.
+ */
+function createExceptionObjectScenario() {
+    return {
+        id: "log-exception-error-object",
+        title: "logException With An Error Object",
+        description: "Logs an Error object with a null segment value and checks that a crash with the error's message reaches the request queue.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().enableCrashReporting());
+            const baselineQueue = await getStableRequestQueue();
+
+            const result = Countly.logException(new Error("e2e error object"), true, { e2e_null: null, e2e_text: "kept" });
+
+            const finalQueue = await waitForRequestGrowth(baselineQueue, 1);
+            const appendedRequests = takeAppendedEntries(baselineQueue, finalQueue);
+            const crashRequest = findLastRequestContaining(appendedRequests, "e2e error object");
+
+            assertCondition(result === undefined, `Expected logException to accept an Error object, received '${result}'.`);
+            assertCondition(crashRequest !== null, `Expected a crash request with the error message, received: ${appendedRequests.join(" | ")}`);
+
+            return {
+                summary: "An Error object is reported as a crash.",
+                details: [`Crash request: ${crashRequest?.entry || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: the JS crash title names the function and file the error came from.
+ */
+function createJsCrashTitleScenario() {
+    return {
+        id: "js-crash-title-names-function",
+        title: "JS Crash Title Names The Function",
+        description: "Passes an error to the JS crash handler and checks that the recorded crash title includes the function and file it came from.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().enableCrashReporting());
+            const baselineQueue = await getStableRequestQueue();
+
+            function e2eCrashOrigin() {
+                return new Error("e2e handled js crash");
+            }
+            const globalHandler = (global as any).ErrorUtils?.getGlobalHandler?.();
+            assertCondition(typeof globalHandler === "function", "Expected a global JS error handler.");
+            globalHandler(e2eCrashOrigin(), false);
+
+            const finalQueue = await waitForRequestGrowth(baselineQueue, 1);
+            const appendedRequests = takeAppendedEntries(baselineQueue, finalQueue);
+            const crashRequest = findLastRequestContaining(appendedRequests, "e2e handled js crash");
+            const crashPayload = safeParseJson(crashRequest?.params.crash || "") || {};
+            // Android puts the JS title on the first line of the crash stack, iOS in the crash type.
+            const crashText = `${crashPayload._name || ""} ${crashPayload._type || ""} ${crashPayload._error || ""}`;
+
+            assertCondition(crashRequest !== null, `Expected a crash request for the JS error, received: ${appendedRequests.join(" | ")}`);
+            assertCondition(/e2eCrashOrigin@[\w.-]+\)/.test(crashText), `Expected the crash title to name 'e2eCrashOrigin@<bundle file>', received '${crashText.slice(0, 300)}'.`);
+
+            return {
+                summary: "The JS crash title includes the function and file of the error.",
+                details: [`Crash name: ${crashPayload._name || ""}`, `Crash type: ${crashPayload._type || ""}`, `Crash stack: ${String(crashPayload._error || "").split("\n")[0]}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: metrics consent given and withdrawn after init is honoured.
+ */
+function createMetricsConsentScenario() {
+    return {
+        id: "metrics-consent-at-runtime",
+        title: "Metrics Consent At Runtime",
+        description: "Requires consent, gives metrics consent after init and checks that a metrics request is recorded, then withdraws it and checks that the next one is not.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setRequiresConsent(true));
+            Countly.giveConsent(["metrics"]);
+            const baselineQueue = await getStableRequestQueue();
+
+            Countly.recordMetrics({ e2e_metric: "consented" });
+            const afterConsentQueue = await waitForRequestGrowth(baselineQueue, 1);
+            const consentedRequest = findLastRequestContaining(takeAppendedEntries(baselineQueue, afterConsentQueue), "consented");
+
+            Countly.removeConsent(["metrics"]);
+            const beforeWithdrawnQueue = await getStableRequestQueue();
+            Countly.recordMetrics({ e2e_metric: "withdrawn" });
+            const afterWithdrawnQueue = await getStableRequestQueue();
+            const withdrawnRequest = findLastRequestContaining(takeAppendedEntries(beforeWithdrawnQueue, afterWithdrawnQueue), "withdrawn");
+
+            assertCondition(consentedRequest !== null, `Expected a metrics request after giving metrics consent, received: ${afterConsentQueue.join(" | ")}`);
+            assertCondition(withdrawnRequest === null, `Expected no metrics request after withdrawing metrics consent, received: ${withdrawnRequest?.entry}`);
+
+            return {
+                summary: "Metrics consent given and withdrawn after init is honoured.",
+                details: [`Consented metrics request: ${consentedRequest?.entry || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario (Android): a handed over push token is queued without calling askForNotificationPermission first.
+ */
+function createPushTokenWithoutPermissionCallScenario() {
+    return {
+        id: "push-token-without-permission-call",
+        title: "Push Token Without Permission Call (Android)",
+        description: "Hands over a push token without calling askForNotificationPermission first and checks that the token request is queued.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig());
+            if (Platform.OS !== "android") {
+                return {
+                    summary: "Android only: on iOS the SDK sends a handed over token only after the user allows notifications.",
+                    details: [],
+                };
+            }
+            const baselineQueue = await getStableRequestQueue();
+
+            const result = Countly.sendPushToken({ token: "e2e-handed-over-token" });
+
+            if (!PUSH_NOTIFICATIONS_AVAILABLE) {
+                // The no-push package ignores push tokens, so nothing may reach the queue in the time a token would.
+                await sleep(12000);
+                const queue = await getStableRequestQueue();
+                const tokenRequest = findLastRequestContaining(takeAppendedEntries(baselineQueue, queue), "e2e-handed-over-token");
+                assertCondition(tokenRequest === null, `Expected the no-push package to ignore the token, received: ${tokenRequest?.entry || ""}`);
+                return {
+                    summary: "The no-push package ignores a handed over push token.",
+                    details: [],
+                };
+            }
+
+            // The Android SDK queues token requests 10 seconds after it receives the token.
+            const finalQueue = await waitForRequestContaining(baselineQueue, "e2e-handed-over-token", 15000);
+            const tokenRequest = findLastRequestContaining(takeAppendedEntries(baselineQueue, finalQueue), "e2e-handed-over-token");
+
+            assertCondition(result === undefined, `Expected sendPushToken to accept the token, received '${result}'.`);
+            assertCondition(tokenRequest !== null, `Expected a token request with the handed over token, received: ${finalQueue.join(" | ")}`);
+
+            return {
+                summary: "A handed over push token is queued without calling askForNotificationPermission first.",
+                details: [`Token request: ${tokenRequest?.entry || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Creates an offline config with automatic sessions, so the session timer queues its session updates for inspection.
+ */
+function createAutomaticSessionOfflineConfig() {
+    return createOfflineQueueConfig(new CountlyConfig(COUNTLY_SERVER_URL, COUNTLY_APP_KEY).setLoggingEnabled(true));
+}
+
+/**
+ * Returns the session update requests among the given queue entries.
+ */
+function findSessionUpdateRequests(entries: string[]) {
+    return parseQueueRequests(entries).filter((request) => isSessionUpdateRequest(request.params));
+}
+
+/**
+ * Scenario: a session update timer delay of 2 seconds queues automatic session updates every 2 seconds instead of every 60.
+ */
+function createSessionUpdateTimerDelayScenario() {
+    return {
+        id: "session-update-timer-delay",
+        title: "Session Update Timer Delay",
+        description: "Starts automatic sessions with a session update timer delay of 2 seconds and checks that session updates of about 2 seconds are queued within 10 seconds.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createAutomaticSessionOfflineConfig().setUpdateSessionTimerDelay(2));
+            const baselineQueue = await Countly.test.getRequestQueue();
+
+            const finalQueue = await waitForAppendedRequests(baselineQueue, (appendedRequests) => findSessionUpdateRequests(appendedRequests).length >= 2, 10000);
+            const sessionUpdates = findSessionUpdateRequests(takeAppendedEntries(baselineQueue, finalQueue));
+            const durations = sessionUpdates.map((request) => Number(request.params.session_duration));
+
+            assertCondition(sessionUpdates.length >= 2, `Expected at least 2 session updates within 10 seconds, received ${sessionUpdates.length}. Queue: ${finalQueue.join(" | ")}`);
+            assertCondition(durations.every((duration) => duration >= 1 && duration <= 4), `Expected session durations of about 2 seconds, received [${durations.join(", ")}].`);
+
+            return {
+                summary: "Session updates are queued every 2 seconds with a session update timer delay of 2 seconds.",
+                details: [`Session durations: ${durations.join(", ")}`, `Session updates: ${sessionUpdates.map((request) => request.entry).join(" | ")}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: a session update timer delay below 1 second is ignored, so session updates are not queued continuously.
+ */
+function createSessionUpdateTimerDelayBelowOneSecondScenario() {
+    return {
+        id: "session-update-timer-delay-below-one-second",
+        title: "Session Update Timer Delay Below 1 Second",
+        description: "Starts automatic sessions with a session update timer delay of 0 and checks that no session update is queued within 3 seconds.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createAutomaticSessionOfflineConfig().setUpdateSessionTimerDelay(0));
+            const baselineQueue = await Countly.test.getRequestQueue();
+
+            // Proving that nothing is queued takes the whole window; a delay that reached the timer would tick within 1 second.
+            await sleep(3000);
+            const finalQueue = await Countly.test.getRequestQueue();
+            const sessionUpdates = findSessionUpdateRequests(takeAppendedEntries(baselineQueue, finalQueue));
+
+            assertCondition(sessionUpdates.length === 0, `Expected no session update within 3 seconds, received ${sessionUpdates.length}: ${sessionUpdates.map((request) => request.entry).join(" | ")}`);
+
+            return {
+                summary: "A session update timer delay of 0 is ignored: no session update was queued within 3 seconds.",
+                details: [`Request queue size: ${finalQueue.length}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Returns the user_details payloads of the given queue entries.
+ */
+function findUserDetailsPayloads(entries: string[]) {
+    return parseQueueRequests(entries)
+        .filter((request) => request.params.user_details)
+        .map((request) => safeParseJson(request.params.user_details) || {});
+}
+
+/**
+ * Scenario: the event queue size set at init decides when recorded events move into a request.
+ */
+function createEventQueueSizeConfigScenario() {
+    return {
+        id: "config-event-queue-size-to-send",
+        title: "Config: Event Queue Size To Send",
+        description: "Sets the event queue size to send to 1 at init and checks that one recorded event moves into the request queue at once.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setEventQueueSizeToSend(1));
+            const baselineQueue = await getStableRequestQueue();
+
+            Countly.events.recordEvent("e2e_event_queue_size");
+
+            const finalQueue = await waitForRequestContaining(baselineQueue, "e2e_event_queue_size", 5000);
+            const request = findLastRequestWithEventName(takeAppendedEntries(baselineQueue, finalQueue), "e2e_event_queue_size");
+
+            assertCondition(request !== null, `Expected the event in the request queue after one recorded event, received: ${finalQueue.join(" | ")}`);
+
+            return {
+                summary: "With an event queue size to send of 1, one recorded event moves into the request queue at once.",
+                details: [`Event request: ${request?.entry || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: the max request queue size set at init limits the stored requests, and the oldest ones are dropped.
+ */
+function createMaxRequestQueueSizeConfigScenario() {
+    return {
+        id: "config-max-request-queue-size",
+        title: "Config: Max Request Queue Size",
+        description: "Sets the max request queue size to 3 at init, queues 6 requests and checks that at most 3 stay, the newest among them.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setEventQueueSizeToSend(1).setMaxRequestQueueSize(3));
+            const baselineQueue = await getStableRequestQueue();
+
+            for (let index = 1; index <= 6; index += 1) {
+                Countly.events.recordEvent(`e2e_queue_limit_${index}`);
+            }
+
+            await waitForRequestContaining(baselineQueue, "e2e_queue_limit_6", 5000);
+            const finalQueue = await getStableRequestQueue();
+            const newestRequest = findLastRequestWithEventName(finalQueue, "e2e_queue_limit_6");
+            const oldestRequest = findLastRequestWithEventName(finalQueue, "e2e_queue_limit_1");
+
+            assertCondition(newestRequest !== null, `Expected the newest request in the queue, received: ${finalQueue.join(" | ")}`);
+            assertCondition(finalQueue.length <= 3, `Expected at most 3 stored requests, received ${finalQueue.length}: ${finalQueue.join(" | ")}`);
+            assertCondition(oldestRequest === null, `Expected the oldest request to be dropped, received: ${oldestRequest?.entry || ""}`);
+
+            return {
+                summary: "With a max request queue size of 3, the queue keeps at most 3 requests and drops the oldest ones.",
+                details: [`Request queue size: ${finalQueue.length}`, `Newest request: ${newestRequest?.entry || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: giving all consents at init lets a consented feature work while consent is required.
+ */
+function createGiveAllConsentsConfigScenario() {
+    return {
+        id: "config-give-all-consents",
+        title: "Config: Give All Consents",
+        description: "Requires consent and gives all consents at init, then checks that a recorded event reaches the request queue.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setEventQueueSizeToSend(1).setRequiresConsent(true).giveAllConsents());
+            const baselineQueue = await getStableRequestQueue();
+
+            Countly.events.recordEvent("e2e_all_consents");
+
+            const finalQueue = await waitForRequestContaining(baselineQueue, "e2e_all_consents", 5000);
+            const request = findLastRequestWithEventName(takeAppendedEntries(baselineQueue, finalQueue), "e2e_all_consents");
+
+            assertCondition(request !== null, `Expected the event in the request queue with all consents given, received: ${finalQueue.join(" | ")}`);
+
+            return {
+                summary: "All consents given at init let a recorded event through while consent is required.",
+                details: [`Event request: ${request?.entry || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: temporary device ID mode at init, and the device ID that takes precedence over it.
+ */
+function createTemporaryDeviceIdModeConfigScenario() {
+    return {
+        id: "config-temporary-device-id-mode",
+        title: "Config: Temporary Device ID Mode",
+        description: "Starts the SDK in temporary device ID mode and checks the device ID type, then starts it with a device ID as well and checks that the device ID is used.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().enableTemporaryDeviceIDMode());
+            const temporaryType = await Countly.deviceId.getType();
+
+            assertCondition(temporaryType === "TEMPORARY_ID", `Expected device ID type TEMPORARY_ID, received '${temporaryType}'.`);
+
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setDeviceID("e2e-config-device").enableTemporaryDeviceIDMode());
+            const deviceId = await Countly.deviceId.getID();
+            const deviceIdType = await Countly.deviceId.getType();
+
+            assertCondition(deviceId === "e2e-config-device", `Expected the device ID 'e2e-config-device', received '${deviceId}'.`);
+            assertCondition(deviceIdType === "DEVELOPER_SUPPLIED", `Expected device ID type DEVELOPER_SUPPLIED, received '${deviceIdType}'.`);
+
+            return {
+                summary: "The SDK starts in temporary device ID mode, unless a device ID is set too.",
+                details: [`Type in temporary mode: ${temporaryType}`, `Device ID with both set: ${deviceId} (${deviceIdType})`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: user properties given at init are saved and queued right after init.
+ */
+function createUserPropertiesConfigScenario() {
+    return {
+        id: "config-user-properties",
+        title: "Config: User Properties",
+        description: "Gives named and custom user properties at init and checks that the request queue holds them after init, without a save call.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setUserProperties({ name: "Config User", org: "Countly QA", phone: 5551234567, e2e_plan: "pro", e2e_logins: 3 }));
+
+            // iOS sends the named fields and the custom properties as two user_details requests, Android as one.
+            await waitForRequestContaining([], "Config User", 5000);
+            const finalQueue = await waitForRequestContaining([], "e2e_plan", 5000);
+            const userDetailsList = findUserDetailsPayloads(finalQueue);
+            const valueOf = (read: (details: Record<string, any>) => unknown) => userDetailsList.map(read).find((value) => value !== undefined);
+            const name = valueOf((details) => details.name);
+            const organization = valueOf((details) => details.organization);
+            const phone = valueOf((details) => details.phone);
+            const plan = valueOf((details) => details.custom?.e2e_plan);
+            const logins = valueOf((details) => details.custom?.e2e_logins);
+
+            assertCondition(name === "Config User", `Expected user_details.name 'Config User', received '${name}'. Queue: ${finalQueue.join(" | ")}`);
+            assertCondition(organization === "Countly QA", `Expected user_details.organization 'Countly QA', received '${organization}'.`);
+            assertCondition(String(phone) === "5551234567", `Expected user_details.phone '5551234567', received '${phone}'.`);
+            assertCondition(plan === "pro", `Expected the custom property e2e_plan 'pro', received '${plan}'.`);
+            assertCondition(Number(logins) === 3, `Expected the custom property e2e_logins 3, received '${logins}'.`);
+
+            return {
+                summary: "User properties given at init are queued right after init.",
+                details: [`User details requests: ${userDetailsList.map((details) => JSON.stringify(details)).join(" | ")}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: a metric override given at init is part of the metrics a session begins with.
+ */
+function createMetricOverrideConfigScenario() {
+    return {
+        id: "config-metric-override",
+        title: "Config: Metric Override",
+        description: "Overrides one device metric and adds a custom one at init, begins a session and checks the metrics of the begin_session request.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setMetricOverride({ _carrier: "E2E Carrier", e2e_metric: "custom" }));
+            const baselineQueue = await getStableRequestQueue();
+
+            Countly.sessions.beginSession();
+
+            const finalQueue = await waitForAppendedRequests(baselineQueue, (appendedRequests) => parseQueueRequests(appendedRequests).some((request) => request.params.begin_session === "1"), 5000);
+            const beginRequest = parseQueueRequests(takeAppendedEntries(baselineQueue, finalQueue)).find((request) => request.params.begin_session === "1") || null;
+            const metrics = safeParseJson(beginRequest?.params.metrics || "") || {};
+
+            assertCondition(beginRequest !== null, `Expected a begin_session request, received: ${finalQueue.join(" | ")}`);
+            assertCondition(metrics._carrier === "E2E Carrier", `Expected the overridden metric _carrier 'E2E Carrier', received '${metrics._carrier}'. Metrics: ${beginRequest?.params.metrics || ""}`);
+            assertCondition(metrics.e2e_metric === "custom", `Expected the custom metric e2e_metric 'custom', received '${metrics.e2e_metric}'.`);
+
+            return {
+                summary: "The begin_session metrics hold the overridden and the custom metric given at init.",
+                details: [`Metrics: ${beginRequest?.params.metrics || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: crash segmentation given at init is added to a recorded exception, next to the segments of the call.
+ */
+function createCustomCrashSegmentationConfigScenario() {
+    return {
+        id: "config-custom-crash-segmentation",
+        title: "Config: Custom Crash Segmentation",
+        description: "Gives crash segmentation at init, logs an exception with its own segment and checks that the crash holds both.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().enableCrashReporting().setCustomCrashSegmentation({ e2e_build: "beta", e2e_attempt: 2 }));
+            const baselineQueue = await getStableRequestQueue();
+
+            Countly.logException(new Error("e2e crash segmentation"), true, { e2e_call: "kept" });
+
+            const finalQueue = await waitForRequestContaining(baselineQueue, "e2e crash segmentation", 5000);
+            const crashRequest = findLastRequestContaining(takeAppendedEntries(baselineQueue, finalQueue), "e2e crash segmentation");
+            const custom = (safeParseJson(crashRequest?.params.crash || "") || {})._custom || {};
+
+            assertCondition(crashRequest !== null, `Expected a crash request, received: ${finalQueue.join(" | ")}`);
+            assertCondition(custom.e2e_build === "beta", `Expected the crash segment e2e_build 'beta', received '${custom.e2e_build}'. Segments: ${JSON.stringify(custom)}`);
+            assertCondition(Number(custom.e2e_attempt) === 2, `Expected the crash segment e2e_attempt 2, received '${custom.e2e_attempt}'.`);
+            assertCondition(custom.e2e_call === "kept", `Expected the segment of the call e2e_call 'kept', received '${custom.e2e_call}'.`);
+
+            return {
+                summary: "A recorded exception holds the crash segmentation given at init and the segments of the call.",
+                details: [`Crash segments: ${JSON.stringify(custom)}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: location disabled at init sends an empty location and none of the location values given at init.
+ */
+function createDisableLocationConfigScenario() {
+    return {
+        id: "config-disable-location",
+        title: "Config: Disable Location",
+        description: "Sets a location and disables location at init, begins a session and checks that the requests carry an empty location and no city.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setLocation("TR", "Istanbul", "41.0082,28.9784", "10.2.33.12").disableLocation());
+
+            Countly.sessions.beginSession();
+
+            // Android queues the empty location at init, iOS sends it with the begin_session request.
+            const hasLocation = (request: ParsedQueueRequest) => Object.prototype.hasOwnProperty.call(request.params, "location");
+            const finalQueue = await waitForAppendedRequests([], (requests) => parseQueueRequests(requests).some((request) => request.params.begin_session === "1"), 5000);
+            const requests = parseQueueRequests(finalQueue);
+            const locationRequests = requests.filter(hasLocation);
+            const cityRequest = findLastRequestContaining(finalQueue, "Istanbul");
+
+            assertCondition(locationRequests.length >= 1, `Expected a request with an empty location, received: ${finalQueue.join(" | ")}`);
+            assertCondition(locationRequests.every((request) => request.params.location === ""), `Expected every location to be empty, received: ${locationRequests.map((request) => request.entry).join(" | ")}`);
+            assertCondition(cityRequest === null, `Expected no request with the city given at init, received: ${cityRequest?.entry || ""}`);
+
+            return {
+                summary: "With location disabled at init, the requests carry an empty location and not the location given at init.",
+                details: locationRequests.map((request) => `Location request: ${request.entry}`),
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario (Android): orientation tracking turned off at init records no orientation event when a session begins.
+ */
+function createTrackOrientationChangesConfigScenario() {
+    return {
+        id: "config-track-orientation-changes",
+        title: "Config: Track Orientation Changes (Android)",
+        description: "Begins a session with orientation tracking on and checks that an orientation event is recorded, then turns it off at init and checks that none is.",
+        async run() {
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setEventQueueSizeToSend(1));
+            if (Platform.OS !== "android") {
+                return {
+                    summary: "Android only: iOS records the orientation again only after it changes, so one app run cannot show the difference.",
+                    details: [],
+                };
+            }
+            const trackedBaselineQueue = await getStableRequestQueue();
+            Countly.sessions.beginSession();
+            const trackedQueue = await waitForRequestContaining(trackedBaselineQueue, "[CLY]_orientation", 5000);
+            const trackedRequest = findLastRequestWithEventName(takeAppendedEntries(trackedBaselineQueue, trackedQueue), "[CLY]_orientation");
+
+            assertCondition(trackedRequest !== null, `Expected an orientation event with orientation tracking on, received: ${trackedQueue.join(" | ")}`);
+
+            await haltBridgeForScenario();
+
+            await Countly.initWithConfig(createOfflineQueueConfig().setEventQueueSizeToSend(1).setTrackOrientationChanges(false));
+            Countly.sessions.beginSession();
+            await waitForAppendedRequests([], (requests) => parseQueueRequests(requests).some((request) => request.params.begin_session === "1"), 5000);
+            const untrackedQueue = await getStableRequestQueue();
+            const untrackedRequest = findLastRequestWithEventName(untrackedQueue, "[CLY]_orientation");
+
+            assertCondition(parseQueueRequests(untrackedQueue).some((request) => request.params.begin_session === "1"), `Expected a begin_session request, received: ${untrackedQueue.join(" | ")}`);
+            assertCondition(untrackedRequest === null, `Expected no orientation event with orientation tracking off, received: ${untrackedRequest?.entry || ""}`);
+
+            return {
+                summary: "An orientation event is recorded when a session begins, and none with orientation tracking turned off at init.",
+                details: [`Orientation request with tracking on: ${trackedRequest?.entry || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: automatic remote config triggers download the values after init, and the global callback gets the result.
+ */
+function createRemoteConfigAutomaticTriggersConfigScenario() {
+    return {
+        id: "config-remote-config-automatic-triggers",
+        title: "Config: Remote Config Automatic Triggers",
+        description: "Enables automatic remote config triggers and registers a global callback at init, then checks that a remote config request is sent and that the callback gets its result.",
+        async run() {
+            await haltBridgeForScenario();
+            await enableRequestCapture();
+
+            const results: { requestResult: string; error: string | null; fullValueUpdate: boolean; downloadedValues: Record<string, unknown> }[] = [];
+            const config = createCountlyConfig()
+                .enableRemoteConfigAutomaticTriggers()
+                .remoteConfigRegisterGlobalCallback((requestResult, error, fullValueUpdate, downloadedValues) => {
+                    results.push({ requestResult, error, fullValueUpdate, downloadedValues });
+                });
+            const baselineCapturedRequests = await getStableCapturedRequests();
+            await Countly.initWithConfig(config);
+
+            const isRemoteConfigRequest = (request: { requestData?: string }) => (request.requestData || "").includes("method=rc");
+            const finalCapturedRequests = await waitForCapturedRequest(baselineCapturedRequests, isRemoteConfigRequest);
+            const remoteConfigRequest = findLastCapturedRequest(takeAppendedEntries(baselineCapturedRequests, finalCapturedRequests), isRemoteConfigRequest);
+
+            const startedAt = Date.now();
+            while (results.length === 0 && Date.now() - startedAt < 10000) {
+                await sleep(500);
+            }
+            const result = results[0];
+
+            assertCondition(remoteConfigRequest !== null, "Expected init to send a remote config request with automatic triggers enabled, but none was captured.");
+            assertCondition(result !== undefined, "Expected the global callback to be called after the automatic download, but it was not called within 10 seconds.");
+            assertCondition(result.requestResult === "SUCCESS", `Expected the request result 'SUCCESS', received '${result.requestResult}' with error '${result.error}'.`);
+            assertCondition(result.error === null, `Expected no error, received '${result.error}'.`);
+            assertCondition(result.fullValueUpdate === true, `Expected a full value update, received '${result.fullValueUpdate}'.`);
+            assertCondition(result.downloadedValues !== null && typeof result.downloadedValues === "object", `Expected the downloaded values as an object, received '${JSON.stringify(result.downloadedValues)}'.`);
+
+            return {
+                summary: "Init downloaded the remote config values by itself, and the global callback got the result.",
+                details: [`Remote config request: ${JSON.stringify(remoteConfigRequest)}`, `Callback calls: ${results.length}`, `First result: ${JSON.stringify(result)}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario: a remote config download asks the server to enroll the user in A/B tests only when the config enables it.
+ */
+function createEnrollABOnRCDownloadConfigScenario() {
+    return {
+        id: "config-enroll-ab-on-rc-download",
+        title: "Config: A/B Enrollment On Remote Config Download",
+        description: "Updates remote config without and with the enrollment option, and checks that only the second request asks the server to enroll the user.",
+        async run() {
+            const isRemoteConfigRequest = (request: { requestData?: string }) => (request.requestData || "").includes("method=rc");
+            const asksToEnroll = (request: { requestData?: string } | null) => /(^|&)oi=1(&|$)/.test(request?.requestData || "");
+            const captureDownload = async (config: CountlyConfig) => {
+                await haltBridgeForScenario();
+                await enableRequestCapture();
+                await Countly.initWithConfig(config);
+                const baselineCapturedRequests = await getStableCapturedRequests();
+
+                await Countly.remoteConfig.update();
+
+                const finalCapturedRequests = await waitForCapturedRequest(baselineCapturedRequests, isRemoteConfigRequest);
+                return findLastCapturedRequest(takeAppendedEntries(baselineCapturedRequests, finalCapturedRequests), isRemoteConfigRequest);
+            };
+
+            const defaultRequest = await captureDownload(createCountlyConfig());
+            const enrollingRequest = await captureDownload(createCountlyConfig().enrollABOnRCDownload());
+
+            assertCondition(defaultRequest !== null, "Expected a remote config request without the enrollment option, but none was captured.");
+            assertCondition(!asksToEnroll(defaultRequest), `Expected no 'oi=1' without the enrollment option, received: ${defaultRequest?.requestData || ""}`);
+            assertCondition(enrollingRequest !== null, "Expected a remote config request with the enrollment option, but none was captured.");
+            assertCondition(asksToEnroll(enrollingRequest), `Expected 'oi=1' with the enrollment option, received: ${enrollingRequest?.requestData || ""}`);
+
+            return {
+                summary: "A remote config download asks for A/B test enrollment only with the enrollment option.",
+                details: [`Request without the option: ${defaultRequest?.requestData || ""}`, `Request with the option: ${enrollingRequest?.requestData || ""}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
+ * Scenario (iOS): the direct requests of init are sent as POST, with their data in the body and not in the URL.
+ */
+function createPostRequestsScenario() {
+    return {
+        id: "requests-are-post",
+        title: "Requests Are POST (iOS)",
+        description: "Captures the direct requests that init sends and checks that each one is a POST without data in its URL.",
+        async run() {
+            await haltBridgeForScenario();
+            await enableRequestCapture();
+
+            const baselineCapturedRequests = await getStableCapturedRequests();
+            await Countly.initWithConfig(createCountlyConfig());
+
+            const isServerConfigRequest = (request: { requestData?: string }) => (request.requestData || "").includes("method=sc");
+            const finalCapturedRequests = await waitForCapturedRequest(baselineCapturedRequests, isServerConfigRequest);
+            if (Platform.OS !== "ios") {
+                return {
+                    summary: "iOS only: the Android request capture does not see the HTTP method.",
+                    details: [],
+                };
+            }
+            const capturedRequests = takeAppendedEntries(baselineCapturedRequests, finalCapturedRequests).map(parseCapturedRequest).filter((request) => request !== null);
+            const otherRequests = capturedRequests.filter((request) => request?.httpMethod !== "POST" || (request?.url || "").includes("?"));
+
+            assertCondition(capturedRequests.length >= 1, "Expected init to send a direct request, but none was captured.");
+            assertCondition(otherRequests.length === 0, `Expected every request to be a POST without data in its URL, received: ${otherRequests.map((request) => JSON.stringify(request)).join(" | ")}`);
+
+            return {
+                summary: "Every direct request of init is a POST with its data in the body.",
+                details: capturedRequests.map((request) => `${request?.httpMethod} ${request?.url}`),
             };
         },
     } satisfies IntegrationScenario;
@@ -775,6 +1691,30 @@ const integrationScenarios = [
     createMetricsScenario(),
     createServerConfigDirectScenario(),
     createRemoteConfigDirectScenario(),
+    createEmptyDeviceIdScenario(),
+    createPartialPushConfigScenario(),
+    createSingleConsentScenario(),
+    createAttributionShapesScenario(),
+    createCallsBeforeInitScenario(),
+    createUserProfileNumbersScenario(),
+    createExceptionObjectScenario(),
+    createJsCrashTitleScenario(),
+    createMetricsConsentScenario(),
+    createPushTokenWithoutPermissionCallScenario(),
+    createSessionUpdateTimerDelayScenario(),
+    createSessionUpdateTimerDelayBelowOneSecondScenario(),
+    createEventQueueSizeConfigScenario(),
+    createMaxRequestQueueSizeConfigScenario(),
+    createGiveAllConsentsConfigScenario(),
+    createTemporaryDeviceIdModeConfigScenario(),
+    createUserPropertiesConfigScenario(),
+    createMetricOverrideConfigScenario(),
+    createCustomCrashSegmentationConfigScenario(),
+    createDisableLocationConfigScenario(),
+    createTrackOrientationChangesConfigScenario(),
+    createRemoteConfigAutomaticTriggersConfigScenario(),
+    createEnrollABOnRCDownloadConfigScenario(),
+    createPostRequestsScenario(),
 ];
 
 export type { IntegrationScenario, IntegrationScenarioResult };

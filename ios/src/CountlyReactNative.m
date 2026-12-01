@@ -6,9 +6,12 @@
 #import "Countly.h"
 
 #import "CountlyCommon.h"
+#import "CountlyConsentManager.h"
+#import "CountlyDeviceInfo.h"
 #import "CountlyPersistency.h"
 #import "CountlyPushNotifications.h"
 #import "CountlyReactNative.h"
+#import "CountlyServerConfig.h"
 
 #ifndef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
 #import "CountlyRNPushNotifications.h"
@@ -18,6 +21,12 @@
 @property (nonatomic, strong) NSMutableArray *queuedRequests;
 @property (nonatomic, strong) NSMutableArray *recordedEvents;
 @end
+
+#ifndef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
+@interface CountlyPushNotifications ()
+@property (nonatomic) NSString *token;
+@end
+#endif
 
 static NSString *const kCountlyRNHandledRequestKey = @"CountlyRNHandledRequestKey";
 
@@ -30,6 +39,8 @@ static NSString *const kCountlyRNHandledRequestKey = @"CountlyRNHandledRequestKe
 @property (nonatomic, strong) NSMutableData *responseData;
 @end
 
+void CountlyRNInternalLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+
 #if DEBUG
 #define COUNTLY_RN_LOG(fmt, ...) CountlyRNInternalLog(fmt, ##__VA_ARGS__)
 #else
@@ -41,10 +52,15 @@ static NSString *const kCountlyRNHandledRequestKey = @"CountlyRNHandledRequestKe
 @property (nonatomic, readonly) NSString *widgetVersion;
 @end
 
-NSString *const kCountlyReactNativeSDKVersion = @"26.1.0";
+NSString *const kCountlyReactNativeSDKVersion = @"26.8.0";
+#ifdef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
+NSString *const kCountlyReactNativeSDKName = @"js-rnbnp-ios";
+#else
 NSString *const kCountlyReactNativeSDKName = @"js-rnb-ios";
+#endif
 
-CLYPushTestMode const CLYPushTestModeProduction = @"CLYPushTestModeProduction";
+static const NSTimeInterval kJSFatalEchoWindowSeconds = 5;
+static NSTimeInterval jsFatalCrashRecordedAt = 0;
 
 CountlyConfig *config = nil; // alloc here
 NSMutableArray<CLYFeature> *countlyFeatures = nil;
@@ -70,7 +86,28 @@ NSString *const widgetShownCallbackName = @"widgetShownCallback";
 NSString *const widgetClosedCallbackName = @"widgetClosedCallback";
 NSString *const ratingWidgetCallbackName = @"ratingWidgetCallback";
 NSString *const pushNotificationCallbackName = @"pushNotificationCallback";
+NSString *const pushNotificationOpenedCallbackName = @"pushNotificationOpenedCallback";
 NSString *const contentCallbackName = @"globalContentCallback";
+NSString *const logListenerCallbackName = @"logListenerCallback";
+NSString *const remoteConfigGlobalCallbackName = @"remoteConfigGlobalCallback";
+
+/**
+ * The level name the log listener of the JavaScript layer receives for a level of the native SDK.
+ */
+static NSString *CountlyRNLogLevelName(CLYInternalLogLevel level) {
+    switch (level) {
+        case CLYInternalLogLevelError:
+            return @"error";
+        case CLYInternalLogLevelWarning:
+            return @"warning";
+        case CLYInternalLogLevelInfo:
+            return @"info";
+        case CLYInternalLogLevelVerbose:
+            return @"verbose";
+        default:
+            return @"debug";
+    }
+}
 
 static void CountlyRNEnsureCapturedRequests(void) {
     if (countlyRNCapturedRequests == nil) {
@@ -213,6 +250,9 @@ static NSData *CountlyRNCapturedResponseDataForRequest(NSURLRequest *request) {
 
 @end
 
+@interface CountlyReactNative () <CountlyLoggerDelegate>
+@end
+
 @implementation CountlyReactNative
 NSString *const kCountlyNotificationPersistencyKey = @"kCountlyNotificationPersistencyKey";
 
@@ -233,7 +273,14 @@ NSString *const kCountlyNotificationPersistencyKey = @"kCountlyNotificationPersi
 }
 
 - (NSArray<NSString *> *)supportedEvents {
-    return @[ pushNotificationCallbackName, ratingWidgetCallbackName, widgetShownCallbackName, widgetClosedCallbackName, contentCallbackName ];
+    return @[ pushNotificationCallbackName, pushNotificationOpenedCallbackName, ratingWidgetCallbackName, widgetShownCallbackName, widgetClosedCallbackName, contentCallbackName, logListenerCallbackName, remoteConfigGlobalCallbackName ];
+}
+
+/**
+ * Passes a log line of the native SDK to the log listener of the JavaScript layer.
+ */
+- (void)internalLog:(NSString *)log withLevel:(CLYInternalLogLevel)level {
+    [self sendEventWithName:logListenerCallbackName body:@{@"message" : log ?: @"", @"level" : CountlyRNLogLevelName(level)}];
 }
 
 - (NSString *)toJSONString:(id)object {
@@ -277,30 +324,86 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     dispatch_async(dispatch_get_main_queue(), ^{
         COUNTLY_RN_LOG(@"Initializing...");
 
-        NSString *args = [arguments objectAtIndex:0];
-        NSData *data = [args dataUsingEncoding:NSUTF8StringEncoding];
-        id jsonOutput = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        
+        NSString *args = arguments.count > 0 ? [arguments objectAtIndex:0] : nil;
+        NSData *data = [args isKindOfClass:[NSString class]] ? [args dataUsingEncoding:NSUTF8StringEncoding] : nil;
+        id jsonOutput = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        if (![jsonOutput isKindOfClass:[NSDictionary class]]) {
+            CountlyRNInternalLog(@"init, the config could not be read");
+            reject(@"COUNTLY_INIT_FAILED", @"the config could not be read", nil);
+            return;
+        }
+
         [self populateConfig:jsonOutput];
 
       CountlyCommon.sharedInstance.SDKName = kCountlyReactNativeSDKName;
       CountlyCommon.sharedInstance.SDKVersion = kCountlyReactNativeSDKVersion;
+
+      if (config.host.length == 0 || config.appKey.length == 0) {
+          CountlyRNInternalLog(@"init, the server URL and the app key must be non-empty texts");
+          reject(@"COUNTLY_INIT_FAILED", @"the server URL and the app key must be non-empty texts", nil);
+          return;
+      }
 
 #ifndef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
       if (enablePushNotifications) {
           [self addCountlyFeature:CLYPushNotifications];
       }
 #endif
-      if (config.host != nil && [config.host length] > 0) {
-          dispatch_async(dispatch_get_main_queue(), ^{
-            [[Countly sharedInstance] startWithConfig:config];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [[Countly sharedInstance] startWithConfig:config];
 #ifndef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
-            [CountlyRNPushNotifications.sharedInstance recordPushActions];
+        [CountlyRNPushNotifications.sharedInstance recordPushActions];
 #endif
-            resolve(@"Success");
-          });
-      }
+        resolve(@"Success");
+      });
     });
+}
+
+/**
+ * Returns the value when it is a non-empty text, so that missing, null or wrongly typed config values are treated alike.
+ *
+ * @param value a value from the start-up config
+ * @return the text, or nil
+ */
+- (NSString *)textOrNil:(id)value {
+    return [value isKindOfClass:[NSString class]] && [(NSString *)value length] > 0 ? value : nil;
+}
+
+/**
+ * Converts direct attribution campaign data to the JSON text the iOS SDK expects.
+ *
+ * @param value campaign data as JSON text or as a dictionary
+ * @return the campaign data as JSON text, or nil when it is missing or neither text nor a dictionary
+ */
+- (NSString *)campaignDataText:(id)value {
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        return [self toJSONString:value];
+    }
+    return [self textOrNil:value];
+}
+
+/**
+ * Keeps the entries of a dictionary that have a text key, converting number and boolean values to text and skipping the others.
+ *
+ * @param value a dictionary from JS
+ * @return a dictionary of texts, or nil when the value is not a dictionary
+ */
+- (NSDictionary<NSString *, NSString *> *)textDictionary:(id)value {
+    if (![value isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    NSMutableDictionary<NSString *, NSString *> *texts = NSMutableDictionary.new;
+    [(NSDictionary *)value enumerateKeysAndObjectsUsingBlock:^(id key, id obj, BOOL *stop) {
+        if (![key isKindOfClass:[NSString class]]) {
+            return;
+        }
+        if ([obj isKindOfClass:[NSString class]]) {
+            texts[key] = obj;
+        } else if ([obj isKindOfClass:[NSNumber class]]) {
+            texts[key] = [obj stringValue];
+        }
+    }];
+    return texts;
 }
 
 - (void) populateConfig:(id) json {
@@ -308,79 +411,110 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
       config = CountlyConfig.new;
     }
 
-    NSString *serverurl = json[@"serverURL"];
-    NSString *appkey = json[@"appKey"];
-    NSString *deviceID = json[@"deviceID"];
+    NSString *serverurl = [self textOrNil:json[@"serverURL"]];
+    NSString *appkey = [self textOrNil:json[@"appKey"]];
+    NSString *deviceID = [self textOrNil:json[@"deviceID"]];
     config.appKey = appkey;
     config.host = serverurl;
-    config.enrollABOnRCDownload = true;
+    config.alwaysUsePOST = YES;
 
-    if (deviceID != nil && deviceID != (NSString *)[NSNull null] && ![deviceID isEqual:@""]) {
+    if (deviceID != nil) {
         if ([deviceID isEqual:@"TemporaryDeviceID"]) {
             config.deviceID = CLYTemporaryDeviceID;
         } else {
             config.deviceID = deviceID;
         }
     }
+    if ([json[@"clearStoredDeviceID"] boolValue]) {
+        config.resetStoredDeviceID = YES;
+    }
 
-    if (json[@"loggingEnabled"]) {
-        config.enableDebug = YES;
+    id loggingEnabled = json[@"loggingEnabled"];
+    if ([loggingEnabled respondsToSelector:@selector(boolValue)]) {
+        config.enableDebug = [loggingEnabled boolValue];
+        if (config.enableDebug) {
+            config.internalLogLevel = CLYInternalLogLevelVerbose;
+        }
+    }
+
+    if (json[@"logListener"]) {
+        config.loggerDelegate = self;
+        // the listener gets every level, also the verbose lines the default level leaves out
         config.internalLogLevel = CLYInternalLogLevelVerbose;
-    } else {
-        config.enableDebug = NO;
     }
 
     if (json[@"shouldRequireConsent"]) {
         config.requiresConsent = YES;
     }
 
-    if (json[@"tamperingProtectionSalt"]) {
-        config.secretSalt = json[@"tamperingProtectionSalt"];
+    NSString *tamperingProtectionSalt = [self textOrNil:json[@"tamperingProtectionSalt"]];
+    if (tamperingProtectionSalt) {
+        config.secretSalt = tamperingProtectionSalt;
     }
 
-    if (json[@"consents"]) {
-        config.consents = json[@"consents"];
+    id consents = json[@"consents"];
+    if ([consents isKindOfClass:[NSString class]]) {
+        consents = @[ consents ];
+    }
+    if ([consents isKindOfClass:[NSArray class]]) {
+        NSMutableArray<CLYConsent> *consentNames = NSMutableArray.new;
+        for (id consent in (NSArray *)consents) {
+            if ([consent isKindOfClass:[NSString class]] && [(NSString *)consent length] > 0) {
+                [consentNames addObject:consent];
+            }
+        }
+        config.consents = consentNames;
+    } else if (consents != nil) {
+        CountlyRNInternalLog(@"init, consents should be a feature name or a list of feature names, skipping them");
+    }
+    if ([json[@"enableAllConsents"] boolValue]) {
+        config.enableAllConsents = YES;
     }
 
-    if (json[@"starRatingTextMessage"]) {
-        config.starRatingMessage = json[@"starRatingTextMessage"];
+    NSString *starRatingTextMessage = [self textOrNil:json[@"starRatingTextMessage"]];
+    if (starRatingTextMessage) {
+        config.starRatingMessage = starRatingTextMessage;
     }
     // Limits -----------------------------------------------
     // maxKeyLength
     NSNumber *maxKeyLength = json[@"maxKeyLength"];
-    if (maxKeyLength) {
+    if (maxKeyLength != nil) {
         [config.sdkInternalLimits setMaxKeyLength:[maxKeyLength intValue]];
     }
     NSNumber *maxValueSize = json[@"maxValueSize"];
-    if (maxValueSize) {
+    if (maxValueSize != nil) {
         [config.sdkInternalLimits setMaxValueSize:[maxValueSize intValue]];
     }
     NSNumber *maxSegmentationValues = json[@"maxSegmentationValues"];
-    if (maxSegmentationValues) {
+    if (maxSegmentationValues != nil) {
         [config.sdkInternalLimits setMaxSegmentationValues:[maxSegmentationValues intValue]];
     }
     NSNumber *maxBreadcrumbCount = json[@"maxBreadcrumbCount"];
-    if (maxBreadcrumbCount) {
+    if (maxBreadcrumbCount != nil) {
         [config.sdkInternalLimits setMaxBreadcrumbCount:[maxBreadcrumbCount intValue]];
     }
     NSNumber *maxStackTraceLineLength = json[@"maxStackTraceLineLength"];
-    if (maxStackTraceLineLength) {
+    if (maxStackTraceLineLength != nil) {
         [config.sdkInternalLimits setMaxStackTraceLineLength:[maxStackTraceLineLength intValue]];
     }
     NSNumber *maxStackTraceLinesPerThread = json[@"maxStackTraceLinesPerThread"];
-    if (maxStackTraceLinesPerThread) {
+    if (maxStackTraceLinesPerThread != nil) {
         [config.sdkInternalLimits setMaxStackTraceLinesPerThread:[maxStackTraceLinesPerThread intValue]];
+    }
+    NSNumber *maxValueSizePicture = json[@"maxValueSizePicture"];
+    if (maxValueSizePicture != nil) {
+        [config.sdkInternalLimits setMaxValueSizePicture:[maxValueSizePicture intValue]];
     }
     // Limits End -------------------------------------------
     NSNumber *timerInt = json[@"setZoneTimerInterval"];
-    if (timerInt) {
+    if (timerInt != nil) {
         [config.content setZoneTimerInterval:[timerInt intValue]];
     }
     if(json[@"setGlobalContentCallback"]) {
         [config.content setGlobalContentCallback:^(ContentStatus contentStatus, NSDictionary<NSString *,id> * _Nonnull contentData) {
             NSMutableDictionary *contentDataDict = [[NSMutableDictionary alloc] init];
-            [contentDataDict setObject:[NSNumber numberWithInt:contentStatus] forKey:@"status"];
-            [contentDataDict setObject:contentData forKey:@"data"];
+            [contentDataDict setObject:(contentStatus == COMPLETED ? @"COMPLETED" : @"CLOSED") forKey:@"status"];
+            [contentDataDict setObject:contentData ?: @{} forKey:@"data"];
             NSError *error;
             NSData *contentDataJson = [NSJSONSerialization dataWithJSONObject:contentDataDict options:0 error:&error];
             NSString *contentDataString = [[NSString alloc] initWithData:contentDataJson encoding:NSUTF8StringEncoding];
@@ -396,26 +530,25 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
             [config.content setWebviewDisplayOption:IMMERSIVE];
         }
     }
+    if ([json[@"disableAutoContentTriggers"] boolValue]) {
+        [config.content disableAutoContentTriggers];
+    }
     // APM ------------------------------------------------
     NSNumber *enableForegroundBackground = json[@"enableForegroundBackground"];
-    if (enableForegroundBackground) {
+    if (enableForegroundBackground != nil) {
         config.apm.enableForegroundBackgroundTracking = [enableForegroundBackground boolValue];
     }
     NSNumber *enableManualAppLoaded = json[@"enableManualAppLoaded"];
-    if (enableManualAppLoaded) {
+    if (enableManualAppLoaded != nil) {
         config.apm.enableManualAppLoadedTrigger = [enableManualAppLoaded boolValue];
     }
     NSNumber *trackAppStartTime = json[@"trackAppStartTime"];
-    if (trackAppStartTime) {
+    if (trackAppStartTime != nil) {
         config.apm.enableAppStartTimeTracking = [trackAppStartTime boolValue];
     }
     NSNumber *startTSOverride = json[@"startTSOverride"];
-    if (startTSOverride) {
+    if (startTSOverride != nil) {
         [config.apm setAppStartTimestampOverride:[startTSOverride longLongValue]];
-    }
-    // Legacy APM
-    if (json[@"enableApm"]) {
-        config.enablePerformanceMonitoring = YES;
     }
     // APM END --------------------------------------------
     if (json[@"enablePreviousNameRecording"]) {
@@ -425,7 +558,7 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
         config.experimental.enableVisibiltyTracking = YES;
     }
     NSNumber *enableAutomaticViewTracking = json[@"enableAutomaticViewTracking"];
-    if (enableAutomaticViewTracking) {
+    if (enableAutomaticViewTracking != nil) {
         config.enableAutomaticViewTracking = [enableAutomaticViewTracking boolValue];
     }
     NSArray *automaticViewTrackingExclusionList = json[@"automaticViewTrackingExclusionList"];
@@ -439,38 +572,35 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
 
     if (json[@"crashReporting"]) {
         [self addCountlyFeature:CLYCrashReporting];
+        config.crashes.crashFilterCallback = ^BOOL(CountlyCrashData *crashData) {
+            return [CountlyReactNative isEchoOfRecordedJSFatal:crashData];
+        };
+    }
+    NSDictionary *customCrashSegmentation = json[@"customCrashSegmentation"];
+    if ([customCrashSegmentation isKindOfClass:[NSDictionary class]] && customCrashSegmentation.count > 0) {
+        config.crashSegmentation = customCrashSegmentation;
     }
 
 #ifndef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
     NSDictionary *pushJson = json[@"pushNotification"];
-    if (pushJson) {
-        config.sendPushTokenAlways = YES;
-        config.pushTestMode = CLYPushTestModeProduction;
-        NSString *tokenType = pushJson[@"tokenType"];
+    if ([pushJson isKindOfClass:[NSDictionary class]]) {
+        // The token type codes come from Countly.messagingMode; production means no test mode for the SDK.
+        NSString *tokenType = [self textOrNil:pushJson[@"tokenType"]];
         if ([tokenType isEqualToString:@"1"]) {
             config.pushTestMode = CLYPushTestModeDevelopment;
         } else if ([tokenType isEqualToString:@"2"]) {
             config.pushTestMode = CLYPushTestModeTestFlightOrAdHoc;
+        } else if (tokenType != nil) {
+            config.pushTestMode = nil;
         }
-
-        CountlyPushNotifications.sharedInstance.pushTestMode = config.pushTestMode;
     }
 #endif
 
-    if (json[@"attributionID"]) {
-          NSString *attributionID = json[@"attributionID"];
-          if (CountlyCommon.sharedInstance.hasStarted) {
-              [Countly.sharedInstance recordAttributionID:attributionID];
-          } else {
-              config.attributionID = attributionID;
-          }
-    }
-
-    if (json[@"locationCountryCode"]) {
-        NSString *countryCode = json[@"locationCountryCode"];
-        NSString *city = json[@"locationCity"];
-        NSString *locationString = json[@"locationGpsCoordinates"];
-        NSString *ipAddress = json[@"locationIpAddress"];
+    if (json[@"locationCountryCode"] || json[@"locationCity"] || json[@"locationGpsCoordinates"] || json[@"locationIpAddress"]) {
+        NSString *countryCode = [self textOrNil:json[@"locationCountryCode"]];
+        NSString *city = [self textOrNil:json[@"locationCity"]];
+        NSString *locationString = [self textOrNil:json[@"locationGpsCoordinates"]];
+        NSString *ipAddress = [self textOrNil:json[@"locationIpAddress"]];
 
         if (locationString != nil && ![locationString isEqualToString:@"null"]) {
             CLLocationCoordinate2D locationCoordinate = [self getCoordinate:locationString];
@@ -486,14 +616,28 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
             config.IP = ipAddress;
         }
     }
+    if ([json[@"disableLocation"] boolValue]) {
+        config.disableLocation = YES;
+    }
 
     if (json[@"campaignType"]) {
-        config.campaignType = json[@"campaignType"];
-        config.campaignData = json[@"campaignData"];
+        NSString *campaignType = [self textOrNil:json[@"campaignType"]];
+        NSString *campaignData = [self campaignDataText:json[@"campaignData"]];
+        if (campaignType && campaignData) {
+            config.campaignType = campaignType;
+            config.campaignData = campaignData;
+        } else {
+            CountlyRNInternalLog(@"init, direct attribution needs a campaign type and campaign data, skipping it");
+        }
     }
 
     if (json[@"attributionValues"]) {
-        config.indirectAttribution = json[@"attributionValues"];
+        NSDictionary *attributionValues = [self textDictionary:json[@"attributionValues"]];
+        if (attributionValues.count > 0) {
+            config.indirectAttribution = attributionValues;
+        } else {
+            CountlyRNInternalLog(@"init, indirect attribution values must be an object of text values, skipping them");
+        }
     }
 
     if (json[@"requestTimeoutDuration"]) {
@@ -510,6 +654,54 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     }
     if (json[@"enableManualSessionControlHybridMode"]) {
         config.enableManualSessionControlHybridMode = [json[@"enableManualSessionControlHybridMode"] boolValue];
+    }
+    NSNumber *sessionUpdateTimerDelay = json[@"sessionUpdateTimerDelay"];
+    // NSTimer repeats almost continuously for an interval of 0 or less, so the iOS SDK must never get one.
+    if ([sessionUpdateTimerDelay isKindOfClass:[NSNumber class]] && [sessionUpdateTimerDelay intValue] >= 1) {
+        config.updateSessionPeriod = [sessionUpdateTimerDelay intValue];
+    }
+
+    NSNumber *eventQueueSizeThreshold = json[@"eventQueueSizeThreshold"];
+    if ([eventQueueSizeThreshold isKindOfClass:[NSNumber class]] && [eventQueueSizeThreshold intValue] >= 1) {
+        config.eventSendThreshold = [eventQueueSizeThreshold unsignedIntegerValue];
+    }
+    NSNumber *maxRequestQueueSize = json[@"maxRequestQueueSize"];
+    if ([maxRequestQueueSize isKindOfClass:[NSNumber class]] && [maxRequestQueueSize intValue] >= 1) {
+        config.storedRequestsLimit = [maxRequestQueueSize unsignedIntegerValue];
+    }
+    NSNumber *requestDropAgeHours = json[@"requestDropAgeHours"];
+    if ([requestDropAgeHours isKindOfClass:[NSNumber class]] && [requestDropAgeHours intValue] >= 0) {
+        config.requestDropAgeHours = [requestDropAgeHours unsignedIntegerValue];
+    }
+
+    NSDictionary *metricOverride = [self textDictionary:json[@"metricOverride"]];
+    if (metricOverride.count > 0) {
+        config.customMetrics = metricOverride;
+    }
+
+    NSNumber *trackOrientationChanges = json[@"trackOrientationChanges"];
+    if ([trackOrientationChanges isKindOfClass:[NSNumber class]]) {
+        config.enableOrientationTracking = [trackOrientationChanges boolValue];
+    }
+
+    NSDictionary *userProperties = [self userPropertiesFromUserData:json[@"userProperties"]];
+    if (userProperties.count > 0) {
+        config.providedUserProperties = userProperties;
+    }
+
+    if ([json[@"enableRemoteConfigAutomaticTriggers"] boolValue]) {
+        config.enableRemoteConfigAutomaticTriggers = YES;
+    }
+    if ([json[@"enableRemoteConfigValueCaching"] boolValue]) {
+        config.enableRemoteConfigValueCaching = YES;
+    }
+    if ([json[@"enrollABOnRCDownload"] boolValue]) {
+        config.enrollABOnRCDownload = YES;
+    }
+    if ([json[@"remoteConfigGlobalCallback"] boolValue]) {
+        [config remoteConfigRegisterGlobalCallback:^(CLYRequestResult response, NSError *error, BOOL fullValueUpdate, NSDictionary<NSString *, CountlyRCData *> *downloadedValues) {
+          [self sendRemoteConfigDownloadResult:response error:error fullValueUpdate:fullValueUpdate downloadedValues:downloadedValues];
+        }];
     }
 
     NSDictionary *customNetworkRequestHeaders = json[@"customNetworkRequestHeaders"];
@@ -537,7 +729,7 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     NSURLSessionConfiguration *sessionConfiguration = config.URLSessionConfiguration ?: NSURLSessionConfiguration.defaultSessionConfiguration;
     config.URLSessionConfiguration = CountlyRNRequestCaptureConfiguration(sessionConfiguration);
 
-    NSURLComponents *serverURLComponents = [NSURLComponents componentsWithString:serverurl ?: @""];
+    NSURLComponents *serverURLComponents = serverurl ? [NSURLComponents componentsWithString:serverurl] : nil;
     countlyRNCapturedHost = serverURLComponents.host;
 
     if (json[@"disableSDKBehaviorSettingsUpdates"]) {
@@ -545,6 +737,12 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     }
     if (json[@"disableBackoffMechanism"]) {
         config.disableBackoffMechanism = [json[@"disableBackoffMechanism"] boolValue];
+    }
+    if (json[@"enableRequestCompression"]) {
+        config.enableRequestCompression = [json[@"enableRequestCompression"] boolValue];
+    }
+    if (json[@"disableHealthCheck"]) {
+        config.disableHealthCheck = [json[@"disableHealthCheck"] boolValue];
     }
     if (json[@"sdkBehaviorSettings"]) {
         if (![json[@"sdkBehaviorSettings"] isKindOfClass:[NSString class]]) {
@@ -579,25 +777,17 @@ RCT_EXPORT_METHOD(recordEvent : (NSDictionary *)arguments) {
         int countInt = [countNumber intValue];
 
         NSNumber *sumNumber = [arguments objectForKey:@"s"];
-        float sumFloat = [sumNumber floatValue];
+        double sumDouble = [sumNumber doubleValue];
 
         NSMutableDictionary *dict = nil;
         NSArray *segments = [arguments objectForKey:@"g"];
         if (segments != nil) {
             dict = [[NSMutableDictionary alloc] init];
-            for (int i = 0, il = (int)segments.count; i < il; i += 2) {
+            for (int i = 0, il = (int)segments.count; i + 1 < il; i += 2) {
                 dict[[segments objectAtIndex:i]] = [segments objectAtIndex:i + 1];
             }
         }
-        [[Countly sharedInstance] recordEvent:eventName segmentation:dict count:countInt sum:sumFloat];
-    });
-}
-
-RCT_EXPORT_METHOD(recordView : (NSArray *)arguments) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-            NSString *recordView = arguments.count > 0 ? [arguments objectAtIndex:0] : nil;
-            NSDictionary *dict = [self segmentationDictionaryFromArguments:arguments startIndex:1];
-            [[Countly.sharedInstance views] startAutoStoppedView:recordView segmentation:dict];
+        [[Countly sharedInstance] recordEvent:eventName segmentation:dict count:countInt sum:sumDouble];
     });
 }
 
@@ -704,7 +894,7 @@ RCT_EXPORT_METHOD(setLoggingEnabled : (NSArray *)arguments) {
 RCT_REMAP_METHOD(setUserData, params : (NSArray *)arguments setUserDataWithResolver : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
     dispatch_async(dispatch_get_main_queue(), ^{
       NSDictionary *userData = [arguments objectAtIndex:0];
-      [self setUserDataIntenral:userData];
+      [self setUserDataInternal:userData];
       resolve(@"Success");
     });
 }
@@ -720,15 +910,21 @@ RCT_EXPORT_METHOD(disablePushNotifications) {
 RCT_EXPORT_METHOD(sendPushToken : (NSArray *)arguments) {
 #ifndef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
     dispatch_async(dispatch_get_main_queue(), ^{
-      NSString *token = [arguments objectAtIndex:0];
-      NSString *messagingMode = @"1";
-      if (config.pushTestMode == nil || [config.pushTestMode isEqual:@""] || [config.pushTestMode isEqualToString:CLYPushTestModeTestFlightOrAdHoc]) {
-          messagingMode = @"0";
+      NSString *token = arguments.count > 0 ? [self textOrNil:[arguments objectAtIndex:0]] : nil;
+      if (!token) {
+          CountlyRNInternalLog(@"sendPushToken, the push token is empty, skipping it");
+          return;
       }
-      NSString *urlString = [@"" stringByAppendingFormat:@"%@?device_id=%@&app_key=%@&token_session=1&test_mode=%@&ios_token=%@", config.host, [Countly.sharedInstance deviceID], config.appKey, messagingMode, token];
-      NSMutableURLRequest *request = [[NSMutableURLRequest alloc] init];
-      [request setHTTPMethod:@"GET"];
-      [request setURL:[NSURL URLWithString:urlString]];
+      CountlyPushNotifications *pushNotifications = CountlyPushNotifications.sharedInstance;
+      if (!pushNotifications) {
+          CountlyRNInternalLog(@"sendPushToken, 'init' must be called before 'sendPushToken'");
+          return;
+      }
+      // The SDK sends the token itself, so consent, the test mode and the notification permission rules apply to it.
+      pushNotifications.token = token;
+      // Init copies the test mode only when Countly push is on, so it is set here for apps that handle push with another library.
+      pushNotifications.pushTestMode = config.pushTestMode;
+      [pushNotifications sendToken];
     });
 #endif
 }
@@ -744,9 +940,27 @@ RCT_EXPORT_METHOD(registerForNotification : (NSArray *)arguments) {
 #endif
 };
 
+/**
+ * Starts delivering push notification taps to JS.
+ */
+RCT_EXPORT_METHOD(registerForNotificationOpened : (NSArray *)arguments) {
+#ifndef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
+    [CountlyRNPushNotifications.sharedInstance registerForNotificationOpened];
+#endif
+};
+
 #ifndef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
 - (void)notificationCallback:(NSString *_Nullable)notificationJson {
     [self sendEventWithName:pushNotificationCallbackName body:notificationJson];
+}
+
+/**
+ * Sends a push notification tap to the JS listener registered with registerForNotificationOpened.
+ *
+ * @param notificationJson JSON text with the notification's data and the action index
+ */
+- (void)notificationOpenedCallback:(NSString *_Nullable)notificationJson {
+    [self sendEventWithName:pushNotificationOpenedCallbackName body:notificationJson];
 }
 
 + (void)startObservingNotifications {
@@ -759,11 +973,44 @@ RCT_EXPORT_METHOD(registerForNotification : (NSArray *)arguments) {
 + (void)onNotificationResponse:(UNNotificationResponse *_Nullable)response {
     [CountlyRNPushNotifications.sharedInstance onNotificationResponse:response];
 }
+#else
+/**
+ * No-push package: does nothing, because there are no push notifications to deliver.
+ */
+- (void)notificationCallback:(NSString *_Nullable)notificationJson {
+}
+
+/**
+ * No-push package: does nothing, because there are no push notification taps to deliver.
+ */
+- (void)notificationOpenedCallback:(NSString *_Nullable)notificationJson {
+}
+
+/**
+ * No-push package: logs that push notifications are not part of this package.
+ */
++ (void)startObservingNotifications {
+    CountlyRNInternalLog(@"startObservingNotifications, push notifications are not part of the no-push package, ignoring the call");
+}
+
+/**
+ * No-push package: logs that push notifications are not part of this package.
+ */
++ (void)onNotification:(NSDictionary *_Nullable)notification {
+    CountlyRNInternalLog(@"onNotification, push notifications are not part of the no-push package, ignoring the call");
+}
+
+/**
+ * No-push package: logs that push notifications are not part of this package.
+ */
++ (void)onNotificationResponse:(UNNotificationResponse *_Nullable)response {
+    CountlyRNInternalLog(@"onNotificationResponse, push notifications are not part of the no-push package, ignoring the call");
+}
 #endif
 
 + (void)log:(NSString *)theMessage {
     if (config.enableDebug == YES) {
-        COUNTLY_RN_LOG(theMessage);
+        COUNTLY_RN_LOG(@"%@", theMessage);
     }
 }
 
@@ -803,25 +1050,10 @@ RCT_EXPORT_METHOD(changeDeviceId : (NSArray *)arguments) {
 
         NSString *onServerString = [arguments objectAtIndex:1];
         if ([onServerString isEqual:@"1"]) {
-            [Countly.sharedInstance setNewDeviceID:newDeviceID onServer:YES];
+            [Countly.sharedInstance changeDeviceIDWithMerge:newDeviceID];
         } else {
-            [Countly.sharedInstance setNewDeviceID:newDeviceID onServer:NO];
+            [Countly.sharedInstance changeDeviceIDWithoutMerge:newDeviceID];
         }
-    });
-}
-
-RCT_EXPORT_METHOD(setHttpPostForced : (NSArray *)arguments) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NSString *isPost = [arguments objectAtIndex:0];
-      if (config == nil) {
-          config = CountlyConfig.new;
-      }
-
-      if ([isPost isEqual:@"1"]) {
-          config.alwaysUsePOST = YES;
-      } else {
-          config.alwaysUsePOST = NO;
-      }
     });
 }
 
@@ -857,17 +1089,17 @@ RCT_EXPORT_METHOD(endEvent : (NSDictionary *)arguments) {
         int countInt = [countNumber intValue];
 
         NSNumber *sumNumber = [arguments objectForKey:@"s"];
-        float sumFloat = [sumNumber floatValue];
+        double sumDouble = [sumNumber doubleValue];
 
         NSMutableDictionary *dict = nil;
         NSArray *segments = [arguments objectForKey:@"g"];
         if (segments != nil) {
             dict = [[NSMutableDictionary alloc] init];
-            for (int i = 0, il = (int)segments.count; i < il; i += 2) {
+            for (int i = 0, il = (int)segments.count; i + 1 < il; i += 2) {
                 dict[[segments objectAtIndex:i]] = [segments objectAtIndex:i + 1];
             }
         }
-        [[Countly sharedInstance] endEvent:eventName segmentation:dict count:countInt sum:sumFloat];
+        [[Countly sharedInstance] endEvent:eventName segmentation:dict count:countInt sum:sumDouble];
     });
 }
 
@@ -940,7 +1172,7 @@ RCT_EXPORT_METHOD(addCrashLog : (NSArray *)arguments) {
 RCT_EXPORT_METHOD(setCustomCrashSegments : (NSArray *)arguments) {
     dispatch_async(dispatch_get_main_queue(), ^{
       NSMutableDictionary *dict = [[NSMutableDictionary alloc] init];
-      for (int i = 0, il = (int)arguments.count; i < il; i += 2) {
+      for (int i = 0, il = (int)arguments.count; i + 1 < il; i += 2) {
           dict[[arguments objectAtIndex:i]] = [arguments objectAtIndex:i + 1];
       }
       if (config == nil) {
@@ -953,7 +1185,8 @@ RCT_EXPORT_METHOD(setCustomCrashSegments : (NSArray *)arguments) {
 RCT_EXPORT_METHOD(logException : (NSArray *)arguments) {
     dispatch_async(dispatch_get_main_queue(), ^{
       NSString *execption = [arguments objectAtIndex:0];
-      NSString *nonfatal = [arguments objectAtIndex:1];
+      id nonfatal = [arguments objectAtIndex:1];
+      BOOL isFatal = [nonfatal respondsToSelector:@selector(boolValue)] && ![nonfatal boolValue];
       NSArray *nsException = [execption componentsSeparatedByString:@"\n"];
 
       NSMutableDictionary *dict = [[NSMutableDictionary alloc] init];
@@ -965,7 +1198,7 @@ RCT_EXPORT_METHOD(logException : (NSArray *)arguments) {
 
       NSException *myException = [NSException exceptionWithName:@"Exception" reason:execption userInfo:dict];
 
-      [Countly.sharedInstance recordHandledException:myException withStackTrace:nsException];
+      [Countly.sharedInstance recordException:myException isFatal:isFatal stackTrace:nsException segmentation:nil];
     });
 }
 
@@ -1015,12 +1248,42 @@ RCT_EXPORT_METHOD(addCustomNetworkRequestHeaders : (NSArray *)arguments) {
         });
 }
 
-RCT_EXPORT_METHOD(logJSException : (NSString *)errTitle withMessage : (NSString *)message withStack : (NSString *)stackTrace) {
+RCT_EXPORT_METHOD(logJSException : (NSString *)errTitle withMessage : (NSString *)message withStack : (NSString *)stackTrace isFatal : (BOOL)isFatal) {
+    NSException *myException = [NSException exceptionWithName:errTitle reason:message userInfo:@{@"nonfatal" : isFatal ? @"0" : @"1"}];
+    NSArray *stack = [stackTrace componentsSeparatedByString:@"\n"];
+    if (isFatal) {
+        // Recorded and written to disk on this queue, without waiting for the main queue, because RN aborts the app right after.
+        [Countly.sharedInstance recordException:myException isFatal:YES stackTrace:stack segmentation:nil];
+        [CountlyPersistency.sharedInstance saveToFileSync];
+        jsFatalCrashRecordedAt = NSDate.date.timeIntervalSince1970;
+        return;
+    }
+
     dispatch_async(dispatch_get_main_queue(), ^{
-      NSException *myException = [NSException exceptionWithName:errTitle reason:message userInfo:@{@"nonfatal" : @"1"}];
-      NSArray *stack = [stackTrace componentsSeparatedByString:@"\n"];
-      [Countly.sharedInstance recordHandledException:myException withStackTrace:stack];
+      [Countly.sharedInstance recordException:myException isFatal:NO stackTrace:stack segmentation:nil];
     });
+}
+
+/**
+ * Tells whether a native crash is the one RN raises for a fatal JS error that the JS error handler has just recorded.
+ *
+ * @param crashData crash the Countly SDK is about to record
+ * @return YES when the crash is that duplicate and should be dropped
+ */
++ (BOOL)isEchoOfRecordedJSFatal:(CountlyCrashData *)crashData {
+    NSTimeInterval recordedAt = jsFatalCrashRecordedAt;
+    if (recordedAt == 0 || NSDate.date.timeIntervalSince1970 - recordedAt > kJSFatalEchoWindowSeconds) {
+        return NO;
+    }
+
+    BOOL isRCTFatalException = [crashData.name hasPrefix:@"RCTFatalException"];
+    BOOL isAbortSignal = [crashData.name isEqualToString:@"Fatal Signal"] && [crashData.crashDescription containsString:@"SIGABRT"];
+    if (!crashData.fatal || !(isRCTFatalException || isAbortSignal)) {
+        return NO;
+    }
+
+    jsFatalCrashRecordedAt = 0;
+    return YES;
 }
 
 RCT_REMAP_METHOD(userData_setProperty, params : (NSArray *)arguments userDataSetPropertyWithResolver : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
@@ -1028,7 +1291,7 @@ RCT_REMAP_METHOD(userData_setProperty, params : (NSArray *)arguments userDataSet
       NSString *keyName = [arguments objectAtIndex:0];
             id keyValue = [arguments objectAtIndex:1];
 
-            [self setCustomUserProperty:keyName value:keyValue];
+            [self setUserProperty:keyName value:keyValue];
       resolve(@"Success");
     });
 }
@@ -1037,7 +1300,7 @@ RCT_REMAP_METHOD(userData_increment, params : (NSArray *)arguments userDataIncre
     dispatch_async(dispatch_get_main_queue(), ^{
       NSString *keyName = [arguments objectAtIndex:0];
 
-      [Countly.user increment:keyName];
+      [Countly.sharedInstance.userProfile increment:keyName];
       resolve(@"Success");
     });
 }
@@ -1048,7 +1311,7 @@ RCT_REMAP_METHOD(userData_incrementBy, params : (NSArray *)arguments userDataInc
       NSString *keyValue = [arguments objectAtIndex:1];
       int keyValueInteger = [keyValue intValue];
 
-      [Countly.user incrementBy:keyName value:[NSNumber numberWithInt:keyValueInteger]];
+      [Countly.sharedInstance.userProfile incrementBy:keyName value:[NSNumber numberWithInt:keyValueInteger]];
       resolve(@"Success");
     });
 }
@@ -1059,7 +1322,7 @@ RCT_REMAP_METHOD(userData_multiply, params : (NSArray *)arguments userDataMultip
       NSString *keyValue = [arguments objectAtIndex:1];
       int keyValueInteger = [keyValue intValue];
 
-      [Countly.user multiply:keyName value:[NSNumber numberWithInt:keyValueInteger]];
+      [Countly.sharedInstance.userProfile multiply:keyName value:[NSNumber numberWithInt:keyValueInteger]];
       resolve(@"Success");
     });
 }
@@ -1070,7 +1333,7 @@ RCT_REMAP_METHOD(userData_saveMax, params : (NSArray *)arguments userDataSaveMax
       NSString *keyValue = [arguments objectAtIndex:1];
       int keyValueInteger = [keyValue intValue];
 
-      [Countly.user max:keyName value:[NSNumber numberWithInt:keyValueInteger]];
+      [Countly.sharedInstance.userProfile max:keyName value:[NSNumber numberWithInt:keyValueInteger]];
       resolve(@"Success");
     });
 }
@@ -1081,7 +1344,7 @@ RCT_REMAP_METHOD(userData_saveMin, params : (NSArray *)arguments userDataSaveMin
       NSString *keyValue = [arguments objectAtIndex:1];
       int keyValueInteger = [keyValue intValue];
 
-      [Countly.user min:keyName value:[NSNumber numberWithInt:keyValueInteger]];
+      [Countly.sharedInstance.userProfile min:keyName value:[NSNumber numberWithInt:keyValueInteger]];
       resolve(@"Success");
     });
 }
@@ -1091,7 +1354,7 @@ RCT_REMAP_METHOD(userData_setOnce, params : (NSArray *)arguments userDataSetOnce
       NSString *keyName = [arguments objectAtIndex:0];
       NSString *keyValue = [arguments objectAtIndex:1];
 
-      [Countly.user setOnce:keyName value:keyValue];
+      [Countly.sharedInstance.userProfile setOnce:keyName value:keyValue];
       resolve(@"Success");
     });
 }
@@ -1101,7 +1364,7 @@ RCT_REMAP_METHOD(userData_pushUniqueValue, params : (NSArray *)arguments userDat
       NSString *keyName = [arguments objectAtIndex:0];
       NSString *keyValue = [arguments objectAtIndex:1];
 
-      [Countly.user pushUnique:keyName value:keyValue];
+      [Countly.sharedInstance.userProfile pushUnique:keyName value:keyValue];
       resolve(@"Success");
     });
 }
@@ -1111,7 +1374,7 @@ RCT_REMAP_METHOD(userData_pushValue, params : (NSArray *)arguments userDataPushV
       NSString *keyName = [arguments objectAtIndex:0];
       NSString *keyValue = [arguments objectAtIndex:1];
 
-      [Countly.user push:keyName value:keyValue];
+      [Countly.sharedInstance.userProfile push:keyName value:keyValue];
       resolve(@"Success");
     });
 }
@@ -1121,21 +1384,21 @@ RCT_REMAP_METHOD(userData_pullValue, params : (NSArray *)arguments userDataPullV
       NSString *keyName = [arguments objectAtIndex:0];
       NSString *keyValue = [arguments objectAtIndex:1];
 
-      [Countly.user pull:keyName value:keyValue];
+      [Countly.sharedInstance.userProfile pull:keyName value:keyValue];
       resolve(@"Success");
     });
 }
 
 RCT_REMAP_METHOD(userDataBulk_setUserProperties, params : (NSDictionary *)userProperties userDataBulkSetUserPropertiesWithResolver : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      [self setUserDataIntenral:userProperties];
+      [self setUserDataInternal:userProperties];
       resolve(@"Success");
     });
 }
 
 RCT_REMAP_METHOD(userDataBulk_save, params : (NSArray *)arguments userDataBulkSaveWithResolver : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      [Countly.user save];
+      [Countly.sharedInstance.userProfile save];
       resolve(@"Success");
     });
 }
@@ -1145,7 +1408,7 @@ RCT_REMAP_METHOD(userDataBulk_setProperty, params : (NSArray *)arguments userDat
       NSString *keyName = [arguments objectAtIndex:0];
             id keyValue = [arguments objectAtIndex:1];
 
-            [self setCustomUserProperty:keyName value:keyValue];
+            [self setUserProperty:keyName value:keyValue];
       resolve(@"Success");
     });
 }
@@ -1154,7 +1417,7 @@ RCT_REMAP_METHOD(userDataBulk_increment, params : (NSArray *)arguments userDataB
     dispatch_async(dispatch_get_main_queue(), ^{
       NSString *keyName = [arguments objectAtIndex:0];
 
-      [Countly.user increment:keyName];
+      [Countly.sharedInstance.userProfile increment:keyName];
       resolve(@"Success");
     });
 }
@@ -1165,7 +1428,7 @@ RCT_REMAP_METHOD(userDataBulk_incrementBy, params : (NSArray *)arguments userDat
       NSString *keyValue = [arguments objectAtIndex:1];
       int keyValueInteger = [keyValue intValue];
 
-      [Countly.user incrementBy:keyName value:[NSNumber numberWithInt:keyValueInteger]];
+      [Countly.sharedInstance.userProfile incrementBy:keyName value:[NSNumber numberWithInt:keyValueInteger]];
       resolve(@"Success");
     });
 }
@@ -1176,7 +1439,7 @@ RCT_REMAP_METHOD(userDataBulk_multiply, params : (NSArray *)arguments userDataBu
       NSString *keyValue = [arguments objectAtIndex:1];
       int keyValueInteger = [keyValue intValue];
 
-      [Countly.user multiply:keyName value:[NSNumber numberWithInt:keyValueInteger]];
+      [Countly.sharedInstance.userProfile multiply:keyName value:[NSNumber numberWithInt:keyValueInteger]];
       resolve(@"Success");
     });
 }
@@ -1187,7 +1450,7 @@ RCT_REMAP_METHOD(userDataBulk_saveMax, params : (NSArray *)arguments userDataBul
       NSString *keyValue = [arguments objectAtIndex:1];
       int keyValueInteger = [keyValue intValue];
 
-      [Countly.user max:keyName value:[NSNumber numberWithInt:keyValueInteger]];
+      [Countly.sharedInstance.userProfile max:keyName value:[NSNumber numberWithInt:keyValueInteger]];
       resolve(@"Success");
     });
 }
@@ -1198,7 +1461,7 @@ RCT_REMAP_METHOD(userDataBulk_saveMin, params : (NSArray *)arguments userDataBul
       NSString *keyValue = [arguments objectAtIndex:1];
       int keyValueInteger = [keyValue intValue];
 
-      [Countly.user min:keyName value:[NSNumber numberWithInt:keyValueInteger]];
+      [Countly.sharedInstance.userProfile min:keyName value:[NSNumber numberWithInt:keyValueInteger]];
       resolve(@"Success");
     });
 }
@@ -1208,7 +1471,7 @@ RCT_REMAP_METHOD(userDataBulk_setOnce, params : (NSArray *)arguments userDataBul
       NSString *keyName = [arguments objectAtIndex:0];
       NSString *keyValue = [arguments objectAtIndex:1];
 
-      [Countly.user setOnce:keyName value:keyValue];
+      [Countly.sharedInstance.userProfile setOnce:keyName value:keyValue];
       resolve(@"Success");
     });
 }
@@ -1217,7 +1480,7 @@ RCT_REMAP_METHOD(userDataBulk_pushUniqueValue, params : (NSArray *)arguments use
       NSString *keyName = [arguments objectAtIndex:0];
       NSString *keyValue = [arguments objectAtIndex:1];
 
-      [Countly.user pushUnique:keyName value:keyValue];
+      [Countly.sharedInstance.userProfile pushUnique:keyName value:keyValue];
       resolve(@"Success");
     });
 }
@@ -1226,7 +1489,7 @@ RCT_REMAP_METHOD(userDataBulk_pushValue, params : (NSArray *)arguments userDataB
       NSString *keyName = [arguments objectAtIndex:0];
       NSString *keyValue = [arguments objectAtIndex:1];
 
-      [Countly.user push:keyName value:keyValue];
+      [Countly.sharedInstance.userProfile push:keyName value:keyValue];
       resolve(@"Success");
     });
 }
@@ -1236,15 +1499,19 @@ RCT_REMAP_METHOD(userDataBulk_pullValue, params : (NSArray *)arguments userDataB
       NSString *keyName = [arguments objectAtIndex:0];
       NSString *keyValue = [arguments objectAtIndex:1];
 
-      [Countly.user pull:keyName value:keyValue];
+      [Countly.sharedInstance.userProfile pull:keyName value:keyValue];
       resolve(@"Success");
     });
 }
 
 RCT_EXPORT_METHOD(recordDirectAttribution : (NSArray *)arguments) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSString *campaignType = [arguments objectAtIndex:0];
-        NSString *campaignData = [arguments objectAtIndex:1];
+        NSString *campaignType = arguments.count > 0 ? [self textOrNil:[arguments objectAtIndex:0]] : nil;
+        NSString *campaignData = arguments.count > 1 ? [self campaignDataText:[arguments objectAtIndex:1]] : nil;
+        if (!campaignType || !campaignData) {
+            CountlyRNInternalLog(@"recordDirectAttribution, the campaign type and campaign data must be texts, skipping them");
+            return;
+        }
         if (CountlyCommon.sharedInstance.hasStarted) {
             [Countly.sharedInstance recordDirectAttributionWithCampaignType:campaignType andCampaignData:campaignData];
         } else {
@@ -1256,7 +1523,11 @@ RCT_EXPORT_METHOD(recordDirectAttribution : (NSArray *)arguments) {
 
 RCT_EXPORT_METHOD(recordIndirectAttribution : (NSArray *)arguments) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSDictionary *attributionValues = [arguments objectAtIndex:0];
+        NSDictionary *attributionValues = arguments.count > 0 ? [self textDictionary:[arguments objectAtIndex:0]] : nil;
+        if (attributionValues.count == 0) {
+            CountlyRNInternalLog(@"recordIndirectAttribution, the attribution values must be an object of text values, skipping them");
+            return;
+        }
         if (CountlyCommon.sharedInstance.hasStarted) {
             [Countly.sharedInstance recordIndirectAttribution:attributionValues];
         } else {
@@ -1267,20 +1538,27 @@ RCT_EXPORT_METHOD(recordIndirectAttribution : (NSArray *)arguments) {
 
 RCT_EXPORT_METHOD(giveConsent : (NSArray *)arguments) {
     dispatch_async(dispatch_get_main_queue(), ^{
+      if (![arguments isKindOfClass:[NSArray class]]) {
+          CountlyRNInternalLog(@"giveConsent, no feature names were provided");
+          return;
+      }
       [Countly.sharedInstance giveConsentForFeatures:arguments];
     });
 }
 
 RCT_EXPORT_METHOD(removeConsent : (NSArray *)arguments) {
     dispatch_async(dispatch_get_main_queue(), ^{
+      if (![arguments isKindOfClass:[NSArray class]]) {
+          CountlyRNInternalLog(@"removeConsent, no feature names were provided");
+          return;
+      }
       [Countly.sharedInstance cancelConsentForFeatures:arguments];
     });
 }
 
 RCT_EXPORT_METHOD(giveAllConsent) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      [Countly.sharedInstance giveConsentForFeature:CLYConsentLocation];
-      [Countly.sharedInstance giveConsentForAllFeatures];
+      [Countly.sharedInstance giveAllConsents];
     });
 }
 
@@ -1290,72 +1568,133 @@ RCT_EXPORT_METHOD(removeAllConsent) {
     });
 }
 
+/**
+ * Builds a remote config download completion that reports the outcome to a JS callback.
+ *
+ * @param successMessage message reported when the download succeeds
+ * @param callback JS callback that receives the success or error message
+ * @return completion handler for the remote config download calls
+ */
+- (RCDownloadCallback)remoteConfigDownloadCallback:(NSString *)successMessage callback:(RCTResponseSenderBlock)callback {
+    return ^(CLYRequestResult response, NSError *error, BOOL fullValueUpdate, NSDictionary<NSString *, CountlyRCData *> *downloadedValues) {
+      if (!error) {
+          callback(@[ successMessage ]);
+          return;
+      }
+
+      callback(@[ [NSString stringWithFormat:@"There was an error while updating Remote Config: %@", [self remoteConfigErrorReason:error]] ]);
+    };
+}
+
+/**
+ * Describes why a remote config download failed, with the server's answer when the error carries one.
+ *
+ * @param error error of the download
+ * @return the reason as text, or nil when there is no error
+ */
+- (NSString *)remoteConfigErrorReason:(NSError *)error {
+    if (!error) {
+        return nil;
+    }
+
+    NSString *reason = error.localizedDescription;
+    id serverResult = error.userInfo[@"result"];
+    if ([serverResult isKindOfClass:[NSString class]] && [serverResult length] > 0) {
+        reason = [NSString stringWithFormat:@"%@: %@", reason, serverResult];
+    }
+    return reason;
+}
+
+/**
+ * Passes a remote config download result to the global callbacks of the JavaScript layer, as JSON text.
+ *
+ * @param response outcome of the download
+ * @param error error of the download, nil when there is none
+ * @param fullValueUpdate YES when all values were downloaded, NO for a download of some keys
+ * @param downloadedValues values the download returned
+ */
+- (void)sendRemoteConfigDownloadResult:(CLYRequestResult)response error:(NSError *)error fullValueUpdate:(BOOL)fullValueUpdate downloadedValues:(NSDictionary<NSString *, CountlyRCData *> *)downloadedValues {
+    NSMutableDictionary *values = NSMutableDictionary.new;
+    [downloadedValues enumerateKeysAndObjectsUsingBlock:^(NSString *key, CountlyRCData *data, BOOL *stop) {
+      values[key] = @{@"value" : data.value ?: [NSNull null], @"isCurrentUsersData" : @(data.isCurrentUsersData)};
+    }];
+
+    NSString *requestResult = @"ERROR";
+    if ([response isEqualToString:CLYResponseSuccess]) {
+        requestResult = @"SUCCESS";
+    } else if ([response isEqualToString:CLYResponseNetworkIssue]) {
+        requestResult = @"NETWORK_ISSUE";
+    }
+
+    NSDictionary *result = @{
+        @"requestResult" : requestResult,
+        @"error" : [self remoteConfigErrorReason:error] ?: [NSNull null],
+        @"fullValueUpdate" : @(fullValueUpdate),
+        @"downloadedValues" : values
+    };
+    NSString *resultJson = [self toJSONString:result];
+    if (!resultJson) {
+        CountlyRNInternalLog(@"remoteConfigGlobalCallback, could not pass the download result to JS");
+        return;
+    }
+    [self sendEventWithName:remoteConfigGlobalCallbackName body:resultJson];
+}
+
+/**
+ * Answers a remote config download with an error when the iOS SDK would skip it without calling back.
+ *
+ * @param completion completion handler of the download
+ * @return YES when the download was answered here and must not be started
+ */
+- (BOOL)rejectRemoteConfigDownloadIfUnavailable:(RCDownloadCallback)completion {
+    NSString *reason = nil;
+    if (!CountlyConsentManager.sharedInstance.consentForRemoteConfig) {
+        reason = @"remote config consent is not given";
+    } else if (CountlyDeviceInfo.sharedInstance.isDeviceIDTemporary) {
+        reason = @"remote config is not available in temporary device ID mode";
+    } else if (!CountlyServerConfig.sharedInstance.networkingEnabled) {
+        reason = @"SDK networking is disabled by SDK behavior settings";
+    }
+
+    if (!reason) {
+        return NO;
+    }
+    NSError *error = [NSError errorWithDomain:@"CountlyReactNative" code:0 userInfo:@{NSLocalizedDescriptionKey : reason}];
+    completion(CLYResponseError, error, NO, @{});
+    return YES;
+}
+
 RCT_EXPORT_METHOD(remoteConfigUpdate : (NSArray *)arguments callback : (RCTResponseSenderBlock)callback) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      [Countly.sharedInstance updateRemoteConfigWithCompletionHandler:^(NSError *error) {
-        if (!error) {
-            NSArray *result = @[ @"Remote Config is updated and ready to use!" ];
-            callback(@[ result ]);
-        } else {
-            NSString *returnString = [NSString stringWithFormat:@"There was an error while updating Remote Config: %@", error];
-            NSArray *result = @[ returnString ];
-            callback(@[ result ]);
-        }
-      }];
+      RCDownloadCallback completion = [self remoteConfigDownloadCallback:@"Remote Config is updated and ready to use!" callback:callback];
+      if (![self rejectRemoteConfigDownloadIfUnavailable:completion]) {
+          [Countly.sharedInstance.remoteConfig downloadKeys:completion];
+      }
     });
 }
 
 RCT_EXPORT_METHOD(updateRemoteConfigForKeysOnly : (NSArray *)arguments callback : (RCTResponseSenderBlock)callback) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      NSMutableArray *randomSelection = [[NSMutableArray alloc] init];
-      for (int i = 0; i < (int)arguments.count; i++) {
-          [randomSelection addObject:[arguments objectAtIndex:i]];
+      RCDownloadCallback completion = [self remoteConfigDownloadCallback:@"Remote Config is updated only for given keys and ready to use!" callback:callback];
+      if (![self rejectRemoteConfigDownloadIfUnavailable:completion]) {
+          [Countly.sharedInstance.remoteConfig downloadSpecificKeys:arguments completionHandler:completion];
       }
-      NSArray *keyNames = [randomSelection copy];
-      [Countly.sharedInstance updateRemoteConfigOnlyForKeys:keyNames
-                                          completionHandler:^(NSError *error) {
-                                            if (!error) {
-                                                NSArray *result = @[ @"Remote Config is updated only for given keys and ready to use!" ];
-                                                callback(@[ result ]);
-                                            } else {
-                                                NSString *returnString = [NSString stringWithFormat:@"There was an error while updating Remote Config: %@", error];
-                                                NSArray *result = @[ returnString ];
-                                                callback(@[ result ]);
-                                            }
-                                          }];
     });
 }
 
 RCT_EXPORT_METHOD(updateRemoteConfigExceptKeys : (NSArray *)arguments callback : (RCTResponseSenderBlock)callback) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      NSMutableArray *randomSelection = [[NSMutableArray alloc] init];
-      for (int i = 0; i < (int)arguments.count; i++) {
-          [randomSelection addObject:[arguments objectAtIndex:i]];
+      RCDownloadCallback completion = [self remoteConfigDownloadCallback:@"Remote Config is updated except for given keys and ready to use !" callback:callback];
+      if (![self rejectRemoteConfigDownloadIfUnavailable:completion]) {
+          [Countly.sharedInstance.remoteConfig downloadOmittingKeys:arguments completionHandler:completion];
       }
-      NSArray *keyNames = [randomSelection copy];
-      [Countly.sharedInstance updateRemoteConfigExceptForKeys:keyNames
-                                            completionHandler:^(NSError *error) {
-                                              if (!error) {
-                                                  NSArray *result = @[ @"Remote Config is updated except for given keys and ready to use !" ];
-                                                  callback(@[ result ]);
-                                              } else {
-                                                  NSString *returnString = [NSString stringWithFormat:@"There was an error while updating Remote Config: %@", error];
-                                                  NSArray *result = @[ returnString ];
-                                                  callback(@[ result ]);
-                                              }
-                                            }];
     });
 }
 
 RCT_EXPORT_METHOD(getRemoteConfigValueForKey : (NSArray *)arguments callback : (RCTResponseSenderBlock)callback) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      id value = [Countly.sharedInstance remoteConfigValueForKey:[arguments objectAtIndex:0]];
-      if (value) {
-          callback(@[ value ]);
-      } else {
-          NSString *value = @"ConfigKeyNotFound";
-          callback(@[ value ]);
-      }
+      id value = [Countly.sharedInstance.remoteConfig getValue:[arguments objectAtIndex:0]].value;
+      callback(@[ value ?: [NSNull null] ]);
     });
 }
 
@@ -1495,7 +1834,7 @@ RCT_REMAP_METHOD(getFeedbackWidgetData, params : (NSArray *)arguments getFeedbac
         CountlyFeedbackWidget *feedbackWidget = [self getFeedbackWidget:widgetId];
         if (feedbackWidget == nil) {
             NSString *errorMessage = [NSString stringWithFormat:@"No feedbackWidget is found against widget Id : '%@', always call 'getAvailableFeedbackWidgets' to get an updated list of feedback widgets.", widgetId];
-            CountlyRNInternalLog(errorMessage);
+            CountlyRNInternalLog(@"%@", errorMessage);
             reject(@"getFeedbackWidgetData_failure", errorMessage, nil);
         } else {
             [feedbackWidget getWidgetData:^(NSDictionary *_Nullable widgetData, NSError *_Nullable error) {
@@ -1513,13 +1852,15 @@ RCT_REMAP_METHOD(getFeedbackWidgetData, params : (NSArray *)arguments getFeedbac
 RCT_REMAP_METHOD(reportFeedbackWidgetManually, params : (NSArray *)arguments reportFeedbackWidgetManuallyWithResolver : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSArray *widgetInfo = [arguments objectAtIndex:0];
-        NSDictionary *widgetResult = [arguments objectAtIndex:2];
+        id widgetResultValue = arguments.count > 2 ? [arguments objectAtIndex:2] : nil;
+        // A nil result is how the SDK records that the user closed the widget; JS null arrives as NSNull.
+        NSDictionary *widgetResult = [widgetResultValue isKindOfClass:[NSDictionary class]] ? widgetResultValue : nil;
         NSString *widgetId = [widgetInfo objectAtIndex:0];
 
         CountlyFeedbackWidget *feedbackWidget = [self getFeedbackWidget:widgetId];
         if (feedbackWidget == nil) {
             NSString *errorMessage = [NSString stringWithFormat:@"No feedbackWidget is found against widget Id : '%@', always call 'getAvailableFeedbackWidgets' to get an updated list of feedback widgets.", widgetId];
-            CountlyRNInternalLog(errorMessage);
+            CountlyRNInternalLog(@"%@", errorMessage);
             reject(@"reportFeedbackWidgetManually_failure", errorMessage, nil);
         } else {
             [feedbackWidget recordResult:widgetResult];
@@ -1573,6 +1914,45 @@ RCT_EXPORT_METHOD(replaceAllAppKeysInQueueWithCurrentAppKey) {
 RCT_EXPORT_METHOD(removeDifferentAppKeysFromQueue) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [Countly.sharedInstance removeDifferentAppKeysFromQueue];
+    });
+}
+
+/**
+ * Sends the requests to another server from now on, and points the request capture at the host the iOS SDK uses then.
+ */
+RCT_EXPORT_METHOD(changeServerUrl : (NSArray *)arguments) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSString *serverUrl = [arguments objectAtIndex:0];
+      [Countly.sharedInstance setNewHost:serverUrl];
+      countlyRNCapturedHost = [NSURLComponents componentsWithString:CountlyConnectionManager.sharedInstance.host].host;
+    });
+}
+
+/**
+ * Reports to another app from now on.
+ */
+RCT_EXPORT_METHOD(changeAppKey : (NSArray *)arguments) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      NSString *appKey = [arguments objectAtIndex:0];
+      [Countly.sharedInstance setNewAppKey:appKey];
+    });
+}
+
+/**
+ * Deletes the stored requests and the recorded events that are not in a request yet.
+ */
+RCT_EXPORT_METHOD(flushQueues) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [Countly.sharedInstance flushQueues];
+    });
+}
+
+/**
+ * Packs the recorded events into a request and starts sending the stored requests now.
+ */
+RCT_EXPORT_METHOD(attemptToSendStoredRequests) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [Countly.sharedInstance attemptToSendStoredRequests];
     });
 }
 
@@ -1782,129 +2162,48 @@ void CountlyRNInternalLog(NSString *format, ...) {
     va_end(args);
 }
 
-- (NSDictionary *)removePredefinedUserProperties:(NSDictionary *__nullable)userData {
-    NSMutableDictionary *userProperties = [userData mutableCopy];
-    NSArray *nameFields = [[NSArray alloc] initWithObjects:NAME_KEY, USERNAME_KEY, EMAIL_KEY, ORG_KEY, PHONE_KEY, PICTURE_KEY, PICTURE_PATH_KEY, GENDER_KEY, BYEAR_KEY, nil];
-
-    for (NSString *nameField in nameFields) {
-        [userProperties removeObjectForKey:nameField];
-    }
-    return userProperties;
-}
-
-- (BOOL)isBooleanNumber:(NSNumber *)numberValue {
-    return CFGetTypeID((__bridge CFTypeRef)numberValue) == CFBooleanGetTypeID();
-}
-
-- (NSMutableDictionary *)currentCustomUserProperties {
-    if ([Countly.user.custom isKindOfClass:[NSDictionary class]]) {
-        return [(NSDictionary *)Countly.user.custom mutableCopy];
-    }
-
-    return [NSMutableDictionary dictionary];
-}
-
-- (void)setCustomUserPropertyDictionaryValue:(id)value forKey:(NSString *)keyName {
-    if (keyName == nil || keyName.length == 0) {
-        return;
-    }
-
-    if (value == nil || [value isKindOfClass:[NSNull class]]) {
-        [Countly.user unSet:keyName];
-        return;
-    }
-
-    NSMutableDictionary *customUserProperties = [self currentCustomUserProperties];
-    customUserProperties[keyName] = value;
-    Countly.user.custom = [customUserProperties copy];
-}
-
-- (void)setCustomUserProperty:(NSString *)keyName value:(id)value {
-    if ([value isKindOfClass:[NSString class]]) {
-        [Countly.user set:keyName value:(NSString *)value];
-        return;
-    }
-
-    if ([value isKindOfClass:[NSNumber class]]) {
-        NSNumber *numberValue = (NSNumber *)value;
-        if ([self isBooleanNumber:numberValue]) {
-            [Countly.user set:keyName boolValue:numberValue.boolValue];
-        } else {
-            [Countly.user set:keyName numberValue:numberValue];
-        }
-        return;
-    }
-
-    [self setCustomUserPropertyDictionaryValue:value forKey:keyName];
-}
-
-- (NSDictionary *)customUserPropertiesFromUserData:(NSDictionary *__nullable)userData {
-    if (userData == nil) {
+// Flattens the JS user data for the iOS SDK's user property API. The legacy nested "custom" dictionary is merged in,
+// and the SDK then routes the predefined keys (name, username, email, organization, phone, gender, picture,
+// picturePath, byear) to the top-level fields and keeps every other key as a custom property. Null values and
+// unsupported types are skipped by the SDK with a log line, as the Android bridge does.
+- (NSDictionary *)userPropertiesFromUserData:(NSDictionary *__nullable)userData {
+    if (![userData isKindOfClass:[NSDictionary class]]) {
         return nil;
     }
 
-    NSMutableDictionary *customUserProperties = [[self removePredefinedUserProperties:userData] mutableCopy];
-    id explicitCustomProperties = customUserProperties[CUSTOM_KEY];
-    [customUserProperties removeObjectForKey:CUSTOM_KEY];
+    NSMutableDictionary *userProperties = [userData mutableCopy];
+    id explicitCustomProperties = userProperties[CUSTOM_KEY];
+    [userProperties removeObjectForKey:CUSTOM_KEY];
 
     if ([explicitCustomProperties isKindOfClass:[NSDictionary class]]) {
-        [customUserProperties addEntriesFromDictionary:(NSDictionary *)explicitCustomProperties];
+        [userProperties addEntriesFromDictionary:(NSDictionary *)explicitCustomProperties];
     }
 
-    if (customUserProperties.count == 0) {
+    if (userProperties.count == 0) {
         return nil;
     }
 
-    return [customUserProperties copy];
+    return [userProperties copy];
 }
 
-- (void)setUserDataIntenral:(NSDictionary *__nullable)userData {
-    id name = userData[NAME_KEY];
-    id username = userData[USERNAME_KEY];
-    id email = userData[EMAIL_KEY];
-    id organization = userData[ORG_KEY];
-    id phone = userData[PHONE_KEY];
-    id picture = userData[PICTURE_KEY];
-    id picturePath = userData[PICTURE_PATH_KEY];
-    id gender = userData[GENDER_KEY];
-    id byear = userData[BYEAR_KEY];
-
-    if (name) {
-        Countly.user.name = name;
-    }
-    if (username) {
-        Countly.user.username = username;
-    }
-    if (email) {
-        Countly.user.email = email;
-    }
-    if (organization) {
-        Countly.user.organization = organization;
-    }
-    if (phone) {
-        Countly.user.phone = phone;
-    }
-    if (picture) {
-        Countly.user.pictureURL = picture;
-    }
-    if (picturePath) {
-        Countly.user.pictureLocalPath = picturePath;
-    }
-    if (gender) {
-        Countly.user.gender = gender;
-    }
-    if (byear) {
-        if ([byear isKindOfClass:[NSNull class]]) {
-            Countly.user.birthYear = byear;
-        } else {
-            Countly.user.birthYear = @([byear integerValue]);
-        }
+- (void)setUserProperty:(NSString *)keyName value:(id)value {
+    if (![keyName isKindOfClass:[NSString class]] || keyName.length == 0) {
+        CountlyRNInternalLog(@"setUserProperty, the key is empty, skipping it");
+        return;
     }
 
-    NSDictionary *customUserProperties = [self customUserPropertiesFromUserData:userData];
-    if (customUserProperties != nil) {
-        Countly.user.custom = customUserProperties;
+    // The SDK validates the value (a string, a number, a bool or an array of those), truncates it and routes the key.
+    [Countly.sharedInstance.userProfile setProperty:keyName value:value];
+}
+
+- (void)setUserDataInternal:(NSDictionary *__nullable)userData {
+    NSDictionary *userProperties = [self userPropertiesFromUserData:userData];
+    if (userProperties == nil) {
+        CountlyRNInternalLog(@"setUserData, no user properties were given, skipping it");
+        return;
     }
+
+    [Countly.sharedInstance.userProfile setProperties:userProperties];
 }
 
 @end

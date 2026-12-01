@@ -1,11 +1,25 @@
+import { Platform } from "react-native";
+
 import * as L from "./Logger.js";
+import * as Validate from "./Validators.js";
 import parseErrorStackLib from "react-native/Libraries/Core/Devtools/parseErrorStack.js";
+
+const PUSH_TOKEN_TYPE_CODES = {
+    DEVELOPMENT: "1",
+    PRODUCTION: "0",
+    ADHOC: "2",
+    1: "1",
+    0: "0",
+    2: "2",
+};
 
 const DeviceIdType = {
     DEVELOPER_SUPPLIED: "DEVELOPER_SUPPLIED",
     SDK_GENERATED: "SDK_GENERATED",
     TEMPORARY_ID: "TEMPORARY_ID",
 };
+
+const TEMPORARY_DEVICE_ID = "TemporaryDeviceID";
 
 /**
  *
@@ -36,6 +50,47 @@ function intToDeviceIDType(deviceIdType) {
 }
 
 /**
+ * Converts direct attribution campaign data to the JSON text the native SDKs expect.
+ *
+ * @param {String | Object} campaignData campaign data as JSON text or as an object
+ * @return {String | null} the campaign data as JSON text, or null when it is missing or not text or an object
+ */
+function toCampaignDataText(campaignData) {
+    if (typeof campaignData === "string") {
+        return campaignData.length > 0 ? campaignData : null;
+    }
+    if (campaignData && typeof campaignData === "object" && !Array.isArray(campaignData)) {
+        try {
+            return JSON.stringify(campaignData);
+        } catch (error) {
+            L.e(`toCampaignDataText, campaign data could not be converted to JSON: ${error}`);
+        }
+    }
+    return null;
+}
+
+/**
+ * Converts indirect attribution values to the text values the native SDKs expect, skipping null and undefined values.
+ *
+ * @param {Object} attributionValues attribution values as key/value pairs
+ * @return {Object | null} the attribution values with text values, or null when the input is not an object
+ */
+function toAttributionValues(attributionValues) {
+    if (!attributionValues || typeof attributionValues !== "object" || Array.isArray(attributionValues)) {
+        return null;
+    }
+    const textValues = {};
+    for (const key in attributionValues) {
+        const value = attributionValues[key];
+        if (value === null || value === undefined) {
+            continue;
+        }
+        textValues[key] = typeof value === "object" ? JSON.stringify(value) : String(value);
+    }
+    return textValues;
+}
+
+/**
  *
  * Converts countly config object to JSON
  *
@@ -48,23 +103,59 @@ function configToJson(config) {
     try {
         json.serverURL = config.serverURL;
         json.appKey = config.appKey;
-        json.deviceID = config.deviceID;
+        if (typeof config.deviceID === "string" && config.deviceID.length > 0) {
+            json.deviceID = config.deviceID;
+        }
+        if (Array.isArray(config._ignoredValueWarnings)) {
+            config._ignoredValueWarnings.forEach((message) => L.w(`init configuration, ${message}`));
+        }
+        if (config._temporaryDeviceIDMode) {
+            if (json.deviceID === undefined) {
+                json.deviceID = TEMPORARY_DEVICE_ID;
+                L.i("init configuration, Enabled temporary device ID mode");
+            } else if (json.deviceID !== TEMPORARY_DEVICE_ID) {
+                L.w("init configuration, a device ID is set, so the SDK does not start in temporary device ID mode");
+            }
+        }
+        if (config._clearStoredDeviceID) {
+            json.clearStoredDeviceID = true;
+            L.i("init configuration, Enabled clearing the stored device ID");
+        }
 
-        if (config.loggingEnabled) {
-            json.loggingEnabled = config.loggingEnabled;
-            L.i(`init configuration, Enabled logging in ${__DEV__ ? "development" : "production"} mode`);
+        if (config.loggingEnabled !== undefined && config.loggingEnabled !== null) {
+            json.loggingEnabled = Boolean(config.loggingEnabled);
+            if (json.loggingEnabled) {
+                L.i(`init configuration, Enabled logging in ${__DEV__ ? "development" : "production"} mode`);
+            }
+        }
+        if (config._logListener) {
+            json.logListener = true;
+            L.i("init configuration, Set a log listener");
         }
         if (config._crashReporting) {
             json.crashReporting = true;
             L.i("init configuration, Enabled crash reporting");
         }
+        if (config._customCrashSegmentation !== undefined) {
+            json.customCrashSegmentation = config._customCrashSegmentation;
+            L.i(`init configuration, Custom crash segmentation: ${JSON.stringify(config._customCrashSegmentation)}`);
+        }
         if (config.shouldRequireConsent) {
             json.shouldRequireConsent = config.shouldRequireConsent;
             L.i("init configuration, Require consent");
         }
-        if (config.consents) {
-            json.consents = config.consents;
-            L.i(`init configuration, Consents: ${JSON.stringify(config.consents)}`);
+        if (config.consents !== undefined && config.consents !== null) {
+            const consents = Validate.normalizeFeatureNames(config.consents);
+            if (consents === null) {
+                L.w("init configuration, consents should be a feature name or a list of feature names, skipping them");
+            } else {
+                json.consents = consents;
+                L.i(`init configuration, Consents: ${JSON.stringify(consents)}`);
+            }
+        }
+        if (config._allConsentsGiven) {
+            json.enableAllConsents = true;
+            L.i("init configuration, Give all consents");
         }
         if (config.locationCountryCode) {
             json.locationCountryCode = config.locationCountryCode;
@@ -81,6 +172,10 @@ function configToJson(config) {
         if (config.locationIpAddress) {
             json.locationIpAddress = config.locationIpAddress;
             L.i(`init configuration, Location ip address: ${config.locationIpAddress}`);
+        }
+        if (config._locationDisabled) {
+            json.disableLocation = true;
+            L.i("init configuration, Disabled location");
         }
         if (config.tamperingProtectionSalt) {
             json.tamperingProtectionSalt = config.tamperingProtectionSalt;
@@ -124,14 +219,23 @@ function configToJson(config) {
             json.webViewDisplayOption = config.content.webViewDisplayOption;
             L.i(`init configuration, WebView display option: ${config.content.webViewDisplayOption}`);
         }
+        if (config.content.autoContentTriggersDisabled) {
+            json.disableAutoContentTriggers = true;
+            L.i("init configuration, Disabled auto content triggers");
+        }
         if (config._disableIntentRedirectionCheck) {
             json.disableAdditionalIntentRedirectionChecks = true;
             L.i("init configuration, Disabled additional intent redirection checks");
         }
         const pushNotification = {};
-        if (config.tokenType) {
-            pushNotification.tokenType = config.tokenType;
-            L.i(`init configuration, Token type: ${config.tokenType}`);
+        if (config.tokenType !== undefined && config.tokenType !== null && config.tokenType !== "") {
+            const tokenTypeKey = typeof config.tokenType === "string" ? config.tokenType.trim().toUpperCase() : null;
+            if (tokenTypeKey !== null && Object.prototype.hasOwnProperty.call(PUSH_TOKEN_TYPE_CODES, tokenTypeKey)) {
+                pushNotification.tokenType = PUSH_TOKEN_TYPE_CODES[tokenTypeKey];
+                L.i(`init configuration, Token type: ${config.tokenType}`);
+            } else {
+                L.w(`init configuration, push token type [${config.tokenType}] is not supported, use a Countly.messagingMode value`);
+            }
         }
         if (config.channelName) {
             pushNotification.channelName = config.channelName;
@@ -145,7 +249,9 @@ function configToJson(config) {
             pushNotification.accentColor = config.accentColor;
             L.i(`init configuration, Accent color: ${config.accentColor}`);
         }
-        json.pushNotification = pushNotification;
+        if (Object.keys(pushNotification).length > 0) {
+            json.pushNotification = pushNotification;
+        }
         if (config.allowedIntentClassNames) {
             json.allowedIntentClassNames = config.allowedIntentClassNames;
             L.i(`init configuration, Allowed intent class names: ${config.allowedIntentClassNames}`);
@@ -166,10 +272,15 @@ function configToJson(config) {
             json.starRatingTextDismiss = config.starRatingTextDismiss;
             L.i(`init configuration, Star rating text dismiss: ${config.starRatingTextDismiss}`);
         }
-        if (config.campaignType) {
-            json.campaignType = config.campaignType;
-            json.campaignData = config.campaignData;
-            L.i(`init configuration, Campaign type: ${config.campaignType}, Campaign data: ${config.campaignData}`);
+        if (config.campaignType !== undefined || config.campaignData !== undefined) {
+            const campaignData = toCampaignDataText(config.campaignData);
+            if (typeof config.campaignType === "string" && config.campaignType.length > 0 && campaignData) {
+                json.campaignType = config.campaignType;
+                json.campaignData = campaignData;
+                L.i(`init configuration, Campaign type: ${config.campaignType}, Campaign data: ${campaignData}`);
+            } else {
+                L.w("init configuration, direct attribution needs a campaign type and campaign data, skipping it");
+            }
         }
         if (config._requestTimeoutDuration) {
             json.requestTimeoutDuration = config._requestTimeoutDuration;
@@ -195,13 +306,62 @@ function configToJson(config) {
             json.enableManualSessionControlHybridMode = true;
             L.i("init configuration, Enabled hybrid manual session control");
         }
+        if (config._sessionUpdateTimerDelay !== undefined) {
+            json.sessionUpdateTimerDelay = config._sessionUpdateTimerDelay;
+            L.i(`init configuration, Session update timer delay: ${config._sessionUpdateTimerDelay}`);
+        }
+        if (config._eventQueueSizeToSend !== undefined) {
+            json.eventQueueSizeThreshold = config._eventQueueSizeToSend;
+            L.i(`init configuration, Event queue size to send: ${config._eventQueueSizeToSend}`);
+        }
+        if (config._maxRequestQueueSize !== undefined) {
+            json.maxRequestQueueSize = config._maxRequestQueueSize;
+            L.i(`init configuration, Max request queue size: ${config._maxRequestQueueSize}`);
+        }
+        if (config._requestDropAgeHours !== undefined) {
+            json.requestDropAgeHours = config._requestDropAgeHours;
+            L.i(`init configuration, Request drop age: ${config._requestDropAgeHours}`);
+        }
+        if (config._metricOverride !== undefined) {
+            json.metricOverride = config._metricOverride;
+            L.i(`init configuration, Metric override: ${JSON.stringify(config._metricOverride)}`);
+        }
+        if (config._trackOrientationChanges !== undefined) {
+            json.trackOrientationChanges = config._trackOrientationChanges;
+            L.i(`init configuration, Track orientation changes: ${config._trackOrientationChanges}`);
+        }
+        if (config._userProperties !== undefined) {
+            json.userProperties = config._userProperties;
+            L.i(`init configuration, User properties: ${JSON.stringify(Object.keys(config._userProperties))}`);
+        }
+        if (config._remoteConfigAutomaticTriggers) {
+            json.enableRemoteConfigAutomaticTriggers = true;
+            L.i("init configuration, Enabled remote config automatic triggers");
+        }
+        if (config._remoteConfigValueCaching) {
+            json.enableRemoteConfigValueCaching = true;
+            L.i("init configuration, Enabled remote config value caching");
+        }
+        if (config._enrollABOnRCDownload) {
+            json.enrollABOnRCDownload = true;
+            L.i("init configuration, Enabled A/B test enrollment on remote config download");
+        }
+        if (Array.isArray(config._remoteConfigGlobalCallbacks) && config._remoteConfigGlobalCallbacks.length > 0) {
+            json.remoteConfigGlobalCallback = true;
+            L.i("init configuration, Set remote config global callbacks");
+        }
         if (config._customNetworkRequestHeaders) {
             json.customNetworkRequestHeaders = config._customNetworkRequestHeaders;
             L.i(`init configuration, Custom network request headers: ${JSON.stringify(config._customNetworkRequestHeaders)}`);
         }
-        if (config.attributionValues) {
-            json.attributionValues = config.attributionValues;
-            L.i(`init configuration, Attribution values: ${config.attributionValues}`);
+        if (config.attributionValues !== undefined && config.attributionValues !== null) {
+            const attributionValues = toAttributionValues(config.attributionValues);
+            if (attributionValues) {
+                json.attributionValues = attributionValues;
+                L.i(`init configuration, Attribution values: ${JSON.stringify(attributionValues)}`);
+            } else {
+                L.w("init configuration, indirect attribution values must be an object of text values, skipping them");
+            }
         }
         // Limits -----------------------------------------------
         if (config.sdkInternalLimits.maxKeyLength) {
@@ -252,6 +412,14 @@ function configToJson(config) {
                 L.i(`init configuration, Max stack trace line length: ${config.sdkInternalLimits.maxStackTraceLineLength}`);
             }
         }
+        if (config.sdkInternalLimits.maxValueSizePicture) {
+            if (config.sdkInternalLimits.maxValueSizePicture < 1) {
+                L.w("configToJson, Provided value for maxValueSizePicture is invalid!");
+            } else {
+                json.maxValueSizePicture = config.sdkInternalLimits.maxValueSizePicture;
+                L.i(`init configuration, Max value size picture: ${config.sdkInternalLimits.maxValueSizePicture}`);
+            }
+        }
         // Limits End --------------------------------------------
         if (config._disableSDKBehaviorSettingsUpdates) {
             L.i("init configuration, disabled SDK behavior settings updates");
@@ -260,6 +428,14 @@ function configToJson(config) {
         if (config._disableBackoff) {
             L.i("init configuration, disabled backoff mechanism");
             json.disableBackoffMechanism = true;
+        }
+        if (config._enableRequestCompression) {
+            L.i("init configuration, enabled request compression");
+            json.enableRequestCompression = true;
+        }
+        if (config._disableHealthCheck) {
+            L.i("init configuration, disabled health check");
+            json.disableHealthCheck = true;
         }
         if (config._disableGradualRequestCleaner) {
             L.i("init configuration, disabled gradual request cleaner");
@@ -289,7 +465,7 @@ function configToJson(config) {
 function getStackTrace(e) {
     let jsStackTrace = null;
     try {
-        if (Platform.hasOwnProperty("constants")) {
+        if (Object.prototype.hasOwnProperty.call(Platform, "constants")) {
             // RN version >= 0.63
             if (Platform.constants.reactNativeVersion.minor >= 64) {
                 // RN version >= 0.64
@@ -308,4 +484,4 @@ function getStackTrace(e) {
     return jsStackTrace;
 }
 
-export { configToJson, intToDeviceIDType, DeviceIdType, getStackTrace };
+export { configToJson, intToDeviceIDType, DeviceIdType, TEMPORARY_DEVICE_ID, getStackTrace, toCampaignDataText, toAttributionValues };
