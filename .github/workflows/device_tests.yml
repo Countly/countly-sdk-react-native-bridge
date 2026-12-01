@@ -103,7 +103,7 @@ jobs:
         run: python3 e2e/android/strictmode_audit.py --allowlist .github/strictmode-allowlist.txt "$RUNNER_TEMP/results/strictmode-$PACKAGE-$REACT_NATIVE.log"
       - name: Upload the results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-emulator-results-${{ matrix.package }}-${{ matrix.react-native }}
           path: ${{ runner.temp }}/results/
@@ -147,7 +147,7 @@ jobs:
           script: node e2e/android/phases.mjs upgrade "$RUNNER_TEMP/apks/upgrade/before.apk" "$RUNNER_TEMP/apks/upgrade/after.apk" "$RUNNER_TEMP/results/upgrade.xml"; upgrade=$?; node e2e/android/phases.mjs crash "$RUNNER_TEMP/apks/crash/before.apk" "$RUNNER_TEMP/apks/crash/after.apk" "$RUNNER_TEMP/results/crash.xml" --before-crashes; crash=$?; exit $((upgrade + crash))
       - name: Upload the results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-phases-results
           path: ${{ runner.temp }}/results/
@@ -219,7 +219,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
       - name: Upload the results
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios-simulator-results-${{ matrix.package }}-${{ matrix.react-native }}
           path: ${{ runner.temp }}/ios-simulator.xcresult
