@@ -1,5 +1,6 @@
-# Stages a new version on npm and drafts its GitHub release when a release pull request merges into master or
-# master-np. The package name comes from package.json, so this file releases countly-sdk-react-native-bridge from master
+# Stages a new version on npm and drafts its GitHub release when a pull request with the "release" label merges into
+# master or master-np. Other merges release nothing; a label added after the merge takes effect when the run is started
+# again. The package name comes from package.json, so this file releases countly-sdk-react-native-bridge from master
 # and countly-sdk-react-native-bridge-np from master-np. npm's trusted publisher setting lets this workflow only stage:
 # a version becomes public when a maintainer approves it in the Staged Packages tab on npmjs.com. Publishing the draft
 # release after that starts the Release Notice workflow.
@@ -20,12 +21,31 @@ jobs:
   version:
     name: Check the version
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       package: ${{ steps.version.outputs.package }}
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       new: ${{ steps.version.outputs.new }}
     steps:
+      # Found by its merge commit, as commits/{sha}/pulls lists only open pull requests outside the default branch,
+      # which master-np is. A direct push has no pull request, so it releases nothing.
+      - name: Check that the merged pull request has the release label
+        id: label
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          LABELS=$(gh api "repos/$GH_REPO/pulls?state=closed&base=$GITHUB_REF_NAME&sort=updated&direction=desc&per_page=30" \
+            --jq '.[] | select(.merge_commit_sha == env.GITHUB_SHA) | .labels[].name')
+          if grep -qix release <<< "$LABELS"; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::The pull request merged in $GITHUB_SHA has no release label, so nothing is released. Add the label to the pull request and re-run this workflow to release it."
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -35,6 +55,7 @@ jobs:
           package-manager-cache: false
       - name: Check whether this version is on npm already
         id: version
+        if: steps.label.outputs.release == 'true'
         run: |
           PACKAGE=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
