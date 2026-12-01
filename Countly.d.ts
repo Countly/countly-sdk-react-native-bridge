@@ -102,6 +102,28 @@ interface RemoteConfigUpdateResult {
   error: string | null,
 }
 
+/**
+ * Result of a Remote Config download: "NETWORK_ISSUE" when the server could not be reached, "ERROR" for every other failure.
+ */
+type RemoteConfigRequestResult = "SUCCESS" | "NETWORK_ISSUE" | "ERROR";
+
+/**
+ * A downloaded Remote Config value.
+ */
+interface RemoteConfigValue {
+  /** the value as the server sent it */
+  value: any,
+  /** false for a value that was downloaded for an earlier device ID */
+  isCurrentUsersData: boolean,
+}
+
+/**
+ * Called after every Remote Config download, also the automatic ones.
+ * error is null when there is none. fullValueUpdate is true when all values were downloaded and false for a download of some keys.
+ * downloadedValues holds the values this download returned.
+ */
+type RemoteConfigDownloadCallback = (requestResult: RemoteConfigRequestResult, error: string | null, fullValueUpdate: boolean, downloadedValues: Record<string, RemoteConfigValue>) => void;
+
 interface CountlyRemoteConfigModule {
   /**
    * Replaces all stored Remote Config values with new values from server.
@@ -600,10 +622,9 @@ declare module "countly-sdk-react-native-bridge-np" {
     }
 
     /**
+     * @deprecated in 26.8.0 : the SDK sends every request as an HTTP POST, so this call has no effect.
      *
-     * Set to "true" if you want HTTP POST to be used for all requests
-     * Should be called before Countly init
-     * @param {boolean} forceHttp force http post for all requests. Default value is true
+     * @param {boolean} forceHttp ignored
      */
     export function setHttpPostForced(boolean?: boolean): void;
 
@@ -1258,6 +1279,12 @@ declare module "countly-sdk-react-native-bridge-np/CountlyConfig" {
      * @param stackTraceLineLengthLimit - maximum length of each stack trace line (default 200)
      */
     setMaxStackTraceLineLength(stackTraceLineLengthLimit: number): CountlyConfigSDKInternalLimits;
+
+    /**
+     * Limits the length of the user profile "picture" and "picturePath" values, which maxValueSize does not limit
+     * @param pictureValueSizeLimit - the maximum char size of the picture values (default 4096 chars)
+     */
+    setMaxValueSizePicture(pictureValueSizeLimit: number): CountlyConfigSDKInternalLimits;
   }
 
   /**
@@ -1388,7 +1415,7 @@ declare module "countly-sdk-react-native-bridge-np/CountlyConfig" {
    * NB: ONLY FOR iOS
    *
    * @param {Countly.messagingMode | string} tokenType token type, a Countly.messagingMode value
-   * or one of the names 'DEVELOPMENT', 'PRODUCTION', 'ADHOC'. Other values are ignored with an error log.
+   * or one of the names 'DEVELOPMENT', 'PRODUCTION', 'ADHOC'. Other values are ignored with a warning.
    */
     setPushTokenType(tokenType: string): CountlyConfig;
 
@@ -1491,7 +1518,7 @@ declare module "countly-sdk-react-native-bridge-np/CountlyConfig" {
 
     /**
      * Sets how often the SDK sends automatic session updates and the queued events. The default is 60 seconds.
-     * Values that are not a whole number from 1 to 2147483647 are ignored with an error log at init.
+     * A value that is not a whole number from 1 to 2147483647 is ignored with a warning at init.
      *
      * @param {number} delay - interval in seconds
      * @return {CountlyConfig}
@@ -1538,6 +1565,118 @@ declare module "countly-sdk-react-native-bridge-np/CountlyConfig" {
      * Sets global segmentation values that should be attached to all recorded views.
      */
     setGlobalViewSegmentation(globalViewSegmentation: Segmentation): CountlyConfig;
+
+    /**
+     * Starts the SDK in temporary device ID mode: requests are stored and not sent until a device ID is set,
+     * for example with Countly.deviceId.setID. A device ID set with setDeviceID takes precedence, and the SDK
+     * then does not start in this mode.
+     */
+    enableTemporaryDeviceIDMode(): CountlyConfig;
+
+    /**
+     * Clears the device ID an earlier start stored, so the device ID set with setDeviceID is used. Without one,
+     * Android generates a new device ID on every start, and iOS keeps its generated ID.
+     * Meant for development and testing: in a released app, every start with a new device ID counts as a new user.
+     */
+    enableClearStoredDeviceID(): CountlyConfig;
+
+    /**
+     * Sets how many recorded events make the SDK send them as a request, without waiting for the next session update.
+     * The default is 100. A value that is not a whole number from 1 to 2147483647 is ignored with a warning at init.
+     *
+     * @param {number} threshold - event count
+     */
+    setEventQueueSizeToSend(threshold: number): CountlyConfig;
+
+    /**
+     * Sets how many requests the SDK stores while the server cannot be reached. The default is 1000.
+     * When the queue is full, the oldest requests are dropped.
+     * A value that is not a whole number from 1 to 2147483647 is ignored with a warning at init.
+     *
+     * @param {number} maxSize - request count
+     */
+    setMaxRequestQueueSize(maxSize: number): CountlyConfig;
+
+    /**
+     * Drops stored requests that are older than the given number of hours instead of sending them.
+     * The default is 0, which keeps requests of any age.
+     * A value that is not a whole number from 0 to 2147483647 is ignored with a warning at init.
+     *
+     * @param {number} dropAgeHours - age in hours
+     */
+    setRequestDropAgeHours(dropAgeHours: number): CountlyConfig;
+
+    /**
+     * Method to give consent for every feature before init. It has an effect only when consent is required.
+     */
+    giveAllConsents(): CountlyConfig;
+
+    /**
+     * Starts the SDK with location tracking off. A location set with setLocation is then not used.
+     * Countly.setLocation turns location tracking on again.
+     */
+    disableLocation(): CountlyConfig;
+
+    /**
+     * Overrides the device metrics the SDK sends when a session begins, or adds custom ones.
+     * An overridden "_app_version" applies to every request in Android, and only to the session metrics in iOS.
+     *
+     * @param {CustomMetric} metricOverride - metric names and their text values, for example { _carrier: 'Custom carrier' }.
+     * Values that are not a non-empty text are skipped with a warning.
+     */
+    setMetricOverride(metricOverride: CustomMetric): CountlyConfig;
+
+    /**
+     * Sets if the SDK records the device orientation. It does by default.
+     *
+     * @param {boolean} shouldTrackOrientation - false to stop recording the orientation
+     */
+    setTrackOrientationChanges(shouldTrackOrientation: boolean): CountlyConfig;
+
+    /**
+     * Sets user properties that the SDK saves and sends right after init.
+     * The keys name, username, email, organization, phone, picture, picturePath, gender and byear set the
+     * properties with these names, and every other key sets a custom property.
+     *
+     * @param {object} userProperties - user property names and their values: texts, numbers, booleans, or lists of those.
+     * Other values are skipped with a warning.
+     */
+    setUserProperties(userProperties: Record<string, string | number | boolean | readonly (string | number | boolean)[]>): CountlyConfig;
+
+    /**
+     * Lets the SDK download all remote config values by itself, for example after init and after a device ID change.
+     * Use remoteConfigRegisterGlobalCallback to learn when the values arrive.
+     */
+    enableRemoteConfigAutomaticTriggers(): CountlyConfig;
+
+    /**
+     * Keeps the downloaded remote config values readable after the device ID changes without a merge, until the
+     * next download replaces them. Without it, they are cleared.
+     */
+    enableRemoteConfigValueCaching(): CountlyConfig;
+
+    /**
+     * Registers a callback that is called after every remote config download, also the automatic ones.
+     * It can be called several times to register several callbacks.
+     *
+     * @param {RemoteConfigDownloadCallback} callback - called with the request result, the error message or null,
+     * whether all values were downloaded, and the downloaded values
+     */
+    remoteConfigRegisterGlobalCallback(callback: RemoteConfigDownloadCallback): CountlyConfig;
+
+    /**
+     * Enrolls the user in the A/B tests of the downloaded keys with every remote config download.
+     * Without it, a download enrolls nobody.
+     */
+    enrollABOnRCDownload(): CountlyConfig;
+
+    /**
+     * Sets segmentation that is added to every recorded crash, handled and unhandled.
+     *
+     * @param {object} crashSegmentation - segment names and their values: texts, numbers or booleans.
+     * Other values are skipped with a warning.
+     */
+    setCustomCrashSegmentation(crashSegmentation: Record<string, string | number | boolean>): CountlyConfig;
   }
 
   export default CountlyConfig;

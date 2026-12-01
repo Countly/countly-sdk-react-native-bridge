@@ -19,6 +19,8 @@ const DeviceIdType = {
     TEMPORARY_ID: "TEMPORARY_ID",
 };
 
+const TEMPORARY_DEVICE_ID = "TemporaryDeviceID";
+
 /**
  *
  * internal countly function that converts int to DeviceIdType.
@@ -104,6 +106,21 @@ function configToJson(config) {
         if (typeof config.deviceID === "string" && config.deviceID.length > 0) {
             json.deviceID = config.deviceID;
         }
+        if (Array.isArray(config._ignoredValueWarnings)) {
+            config._ignoredValueWarnings.forEach((message) => L.w(`init configuration, ${message}`));
+        }
+        if (config._temporaryDeviceIDMode) {
+            if (json.deviceID === undefined) {
+                json.deviceID = TEMPORARY_DEVICE_ID;
+                L.i("init configuration, Enabled temporary device ID mode");
+            } else if (json.deviceID !== TEMPORARY_DEVICE_ID) {
+                L.w("init configuration, a device ID is set, so the SDK does not start in temporary device ID mode");
+            }
+        }
+        if (config._clearStoredDeviceID) {
+            json.clearStoredDeviceID = true;
+            L.i("init configuration, Enabled clearing the stored device ID");
+        }
 
         if (config.loggingEnabled !== undefined && config.loggingEnabled !== null) {
             json.loggingEnabled = Boolean(config.loggingEnabled);
@@ -119,6 +136,10 @@ function configToJson(config) {
             json.crashReporting = true;
             L.i("init configuration, Enabled crash reporting");
         }
+        if (config._customCrashSegmentation !== undefined) {
+            json.customCrashSegmentation = config._customCrashSegmentation;
+            L.i(`init configuration, Custom crash segmentation: ${JSON.stringify(config._customCrashSegmentation)}`);
+        }
         if (config.shouldRequireConsent) {
             json.shouldRequireConsent = config.shouldRequireConsent;
             L.i("init configuration, Require consent");
@@ -126,11 +147,15 @@ function configToJson(config) {
         if (config.consents !== undefined && config.consents !== null) {
             const consents = Validate.normalizeFeatureNames(config.consents);
             if (consents === null) {
-                L.e("init configuration, consents should be a feature name or a list of feature names, skipping them");
+                L.w("init configuration, consents should be a feature name or a list of feature names, skipping them");
             } else {
                 json.consents = consents;
                 L.i(`init configuration, Consents: ${JSON.stringify(consents)}`);
             }
+        }
+        if (config._allConsentsGiven) {
+            json.enableAllConsents = true;
+            L.i("init configuration, Give all consents");
         }
         if (config.locationCountryCode) {
             json.locationCountryCode = config.locationCountryCode;
@@ -147,6 +172,10 @@ function configToJson(config) {
         if (config.locationIpAddress) {
             json.locationIpAddress = config.locationIpAddress;
             L.i(`init configuration, Location ip address: ${config.locationIpAddress}`);
+        }
+        if (config._locationDisabled) {
+            json.disableLocation = true;
+            L.i("init configuration, Disabled location");
         }
         if (config.tamperingProtectionSalt) {
             json.tamperingProtectionSalt = config.tamperingProtectionSalt;
@@ -205,7 +234,7 @@ function configToJson(config) {
                 pushNotification.tokenType = PUSH_TOKEN_TYPE_CODES[tokenTypeKey];
                 L.i(`init configuration, Token type: ${config.tokenType}`);
             } else {
-                L.e(`init configuration, push token type [${config.tokenType}] is not supported, use a Countly.messagingMode value`);
+                L.w(`init configuration, push token type [${config.tokenType}] is not supported, use a Countly.messagingMode value`);
             }
         }
         if (config.channelName) {
@@ -250,7 +279,7 @@ function configToJson(config) {
                 json.campaignData = campaignData;
                 L.i(`init configuration, Campaign type: ${config.campaignType}, Campaign data: ${campaignData}`);
             } else {
-                L.e("init configuration, direct attribution needs a campaign type and campaign data, skipping it");
+                L.w("init configuration, direct attribution needs a campaign type and campaign data, skipping it");
             }
         }
         if (config._requestTimeoutDuration) {
@@ -277,14 +306,49 @@ function configToJson(config) {
             json.enableManualSessionControlHybridMode = true;
             L.i("init configuration, Enabled hybrid manual session control");
         }
-        const sessionUpdateTimerDelay = config._sessionUpdateTimerDelay;
-        if (sessionUpdateTimerDelay !== undefined && sessionUpdateTimerDelay !== null) {
-            if (Number.isInteger(sessionUpdateTimerDelay) && sessionUpdateTimerDelay >= 1 && sessionUpdateTimerDelay <= Validate.INT32_MAX) {
-                json.sessionUpdateTimerDelay = sessionUpdateTimerDelay;
-                L.i(`init configuration, Session update timer delay: ${sessionUpdateTimerDelay}`);
-            } else {
-                L.e(`init configuration, the session update timer delay should be a whole number of seconds from 1 to ${Validate.INT32_MAX}, received [${sessionUpdateTimerDelay}] of type '${typeof sessionUpdateTimerDelay}', skipping it`);
-            }
+        if (config._sessionUpdateTimerDelay !== undefined) {
+            json.sessionUpdateTimerDelay = config._sessionUpdateTimerDelay;
+            L.i(`init configuration, Session update timer delay: ${config._sessionUpdateTimerDelay}`);
+        }
+        if (config._eventQueueSizeToSend !== undefined) {
+            json.eventQueueSizeThreshold = config._eventQueueSizeToSend;
+            L.i(`init configuration, Event queue size to send: ${config._eventQueueSizeToSend}`);
+        }
+        if (config._maxRequestQueueSize !== undefined) {
+            json.maxRequestQueueSize = config._maxRequestQueueSize;
+            L.i(`init configuration, Max request queue size: ${config._maxRequestQueueSize}`);
+        }
+        if (config._requestDropAgeHours !== undefined) {
+            json.requestDropAgeHours = config._requestDropAgeHours;
+            L.i(`init configuration, Request drop age: ${config._requestDropAgeHours}`);
+        }
+        if (config._metricOverride !== undefined) {
+            json.metricOverride = config._metricOverride;
+            L.i(`init configuration, Metric override: ${JSON.stringify(config._metricOverride)}`);
+        }
+        if (config._trackOrientationChanges !== undefined) {
+            json.trackOrientationChanges = config._trackOrientationChanges;
+            L.i(`init configuration, Track orientation changes: ${config._trackOrientationChanges}`);
+        }
+        if (config._userProperties !== undefined) {
+            json.userProperties = config._userProperties;
+            L.i(`init configuration, User properties: ${JSON.stringify(Object.keys(config._userProperties))}`);
+        }
+        if (config._remoteConfigAutomaticTriggers) {
+            json.enableRemoteConfigAutomaticTriggers = true;
+            L.i("init configuration, Enabled remote config automatic triggers");
+        }
+        if (config._remoteConfigValueCaching) {
+            json.enableRemoteConfigValueCaching = true;
+            L.i("init configuration, Enabled remote config value caching");
+        }
+        if (config._enrollABOnRCDownload) {
+            json.enrollABOnRCDownload = true;
+            L.i("init configuration, Enabled A/B test enrollment on remote config download");
+        }
+        if (Array.isArray(config._remoteConfigGlobalCallbacks) && config._remoteConfigGlobalCallbacks.length > 0) {
+            json.remoteConfigGlobalCallback = true;
+            L.i("init configuration, Set remote config global callbacks");
         }
         if (config._customNetworkRequestHeaders) {
             json.customNetworkRequestHeaders = config._customNetworkRequestHeaders;
@@ -296,7 +360,7 @@ function configToJson(config) {
                 json.attributionValues = attributionValues;
                 L.i(`init configuration, Attribution values: ${JSON.stringify(attributionValues)}`);
             } else {
-                L.e("init configuration, indirect attribution values must be an object of text values, skipping them");
+                L.w("init configuration, indirect attribution values must be an object of text values, skipping them");
             }
         }
         // Limits -----------------------------------------------
@@ -346,6 +410,14 @@ function configToJson(config) {
             } else {
                 json.maxStackTraceLineLength = config.sdkInternalLimits.maxStackTraceLineLength;
                 L.i(`init configuration, Max stack trace line length: ${config.sdkInternalLimits.maxStackTraceLineLength}`);
+            }
+        }
+        if (config.sdkInternalLimits.maxValueSizePicture) {
+            if (config.sdkInternalLimits.maxValueSizePicture < 1) {
+                L.w("configToJson, Provided value for maxValueSizePicture is invalid!");
+            } else {
+                json.maxValueSizePicture = config.sdkInternalLimits.maxValueSizePicture;
+                L.i(`init configuration, Max value size picture: ${config.sdkInternalLimits.maxValueSizePicture}`);
             }
         }
         // Limits End --------------------------------------------
@@ -412,4 +484,4 @@ function getStackTrace(e) {
     return jsStackTrace;
 }
 
-export { configToJson, intToDeviceIDType, DeviceIdType, getStackTrace, toCampaignDataText, toAttributionValues };
+export { configToJson, intToDeviceIDType, DeviceIdType, TEMPORARY_DEVICE_ID, getStackTrace, toCampaignDataText, toAttributionValues };

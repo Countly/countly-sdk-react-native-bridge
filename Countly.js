@@ -53,6 +53,7 @@ const ratingWidgetCallbackName = "ratingWidgetCallback";
 const pushNotificationCallbackName = "pushNotificationCallback";
 const pushNotificationOpenedCallbackName = "pushNotificationOpenedCallback";
 const logListenerCallbackName = "logListenerCallback";
+const remoteConfigGlobalCallbackName = "remoteConfigGlobalCallback";
 
 function removeSubscription(stateKey) {
     const subscription = _state[stateKey];
@@ -71,9 +72,41 @@ function createInactiveSubscription() {
     return { remove() {} };
 }
 
+/**
+ * Passes a remote config download result of the native SDK to the callbacks set with CountlyConfig.remoteConfigRegisterGlobalCallback.
+ * A callback that throws is logged and does not stop the callbacks after it.
+ *
+ * @param {function[]} callbacks - the registered global callbacks
+ * @param {string} data - the download result as JSON text: requestResult, error, fullValueUpdate and downloadedValues
+ */
+function notifyRemoteConfigGlobalCallbacks(callbacks, data) {
+    let result;
+    try {
+        result = JSON.parse(data);
+    } catch (error) {
+        L.e(`remoteConfigGlobalCallback, could not read the download result: ${error}`);
+        return;
+    }
+    if (!result || typeof result !== "object") {
+        L.e("remoteConfigGlobalCallback, could not read the download result");
+        return;
+    }
+    L.d(`remoteConfigGlobalCallback, request result: [${result.requestResult}], error: [${result.error}], full value update: [${result.fullValueUpdate}]`);
+    const error = typeof result.error === "string" ? result.error : null;
+    const downloadedValues = result.downloadedValues && typeof result.downloadedValues === "object" ? result.downloadedValues : {};
+    callbacks.forEach((callback) => {
+        try {
+            callback(result.requestResult, error, result.fullValueUpdate === true, downloadedValues);
+        } catch (callbackError) {
+            L.e(`remoteConfigGlobalCallback, a global callback failed: ${callbackError}`);
+        }
+    });
+}
+
 function resetBridgeStateForTesting() {
     removeSubscription("globalContentCallbackSubscription");
     removeSubscription("logListenerSubscription");
+    removeSubscription("remoteConfigGlobalCallbackSubscription");
     removeSubscription("widgetShownCallback");
     removeSubscription("widgetClosedCallback");
     L.setListener(null);
@@ -213,7 +246,7 @@ if (/android/.exec(Platform.OS)) {
     Countly.messagingMode.DEVELOPMENT = "2";
 }
 Countly.webViewDisplayOption = { IMMERSIVE: "IMMERSIVE", SAFE_AREA: "SAFE_AREA" };
-Countly.TemporaryDeviceIDString = "TemporaryDeviceID";
+Countly.TemporaryDeviceIDString = Utils.TEMPORARY_DEVICE_ID;
 
 /**
  * Initialize Countly
@@ -232,7 +265,7 @@ Countly.initWithConfig = async function (countlyConfig) {
     }
     L.setListener(countlyConfig._logListener);
     if (countlyConfig.deviceID !== undefined && countlyConfig.deviceID !== null && (typeof countlyConfig.deviceID !== "string" || countlyConfig.deviceID === "")) {
-        L.e("init, Device ID during init must be a non-empty string. Value will be ignored and the SDK will generate one.");
+        L.w("init, Device ID during init must be a non-empty string. Value will be ignored and the SDK will generate one.");
     }
     if (typeof countlyConfig.serverURL !== "string" || countlyConfig.serverURL === "") {
         L.e("init, Server URL during init must be a non-empty string");
@@ -261,6 +294,14 @@ Countly.initWithConfig = async function (countlyConfig) {
             L.notifyListener(data.message, data.level);
         });
     }
+    removeSubscription("remoteConfigGlobalCallbackSubscription");
+    const remoteConfigGlobalCallbacks = countlyConfig._remoteConfigGlobalCallbacks;
+    if (Array.isArray(remoteConfigGlobalCallbacks) && remoteConfigGlobalCallbacks.length > 0) {
+        const callbacks = remoteConfigGlobalCallbacks.slice();
+        _state.remoteConfigGlobalCallbackSubscription = eventEmitter.addListener(remoteConfigGlobalCallbackName, (data) => {
+            notifyRemoteConfigGlobalCallbacks(callbacks, data);
+        });
+    }
     const args = [];
     const argsMap = Utils.configToJson(countlyConfig);
     const argsString = JSON.stringify(argsMap);
@@ -271,6 +312,7 @@ Countly.initWithConfig = async function (countlyConfig) {
         L.e(`init, native init failed: ${error && error.message ? error.message : String(error)}`);
         removeSubscription("globalContentCallbackSubscription");
         removeSubscription("logListenerSubscription");
+        removeSubscription("remoteConfigGlobalCallbackSubscription");
         return;
     }
     if (countlyConfig._crashReporting) {
@@ -479,16 +521,10 @@ Countly.disableLocation = function () {
 };
 
 /**
- *
- * Set to "true" if you want HTTP POST to be used for all requests
- * Should be called before Countly init
- * @param {boolean} forceHttp force http post for all requests.
+ * @deprecated in 26.8.0 : the SDK sends every request as an HTTP POST, so this call has no effect.
  */
-Countly.setHttpPostForced = function (boolean = true) {
-    L.d(`setHttpPostForced, Setting http post forced to: [${boolean}]`);
-    const args = [];
-    args.push(boolean ? "1" : "0");
-    CountlyNativeModule.setHttpPostForced(args);
+Countly.setHttpPostForced = function () {
+    L.w("setHttpPostForced, setHttpPostForced is deprecated and has no effect, the SDK sends every request as an HTTP POST.");
 };
 
 /**

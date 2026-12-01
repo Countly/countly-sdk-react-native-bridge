@@ -89,6 +89,7 @@ NSString *const pushNotificationCallbackName = @"pushNotificationCallback";
 NSString *const pushNotificationOpenedCallbackName = @"pushNotificationOpenedCallback";
 NSString *const contentCallbackName = @"globalContentCallback";
 NSString *const logListenerCallbackName = @"logListenerCallback";
+NSString *const remoteConfigGlobalCallbackName = @"remoteConfigGlobalCallback";
 
 /**
  * The level name the log listener of the JavaScript layer receives for a level of the native SDK.
@@ -272,7 +273,7 @@ NSString *const kCountlyNotificationPersistencyKey = @"kCountlyNotificationPersi
 }
 
 - (NSArray<NSString *> *)supportedEvents {
-    return @[ pushNotificationCallbackName, pushNotificationOpenedCallbackName, ratingWidgetCallbackName, widgetShownCallbackName, widgetClosedCallbackName, contentCallbackName, logListenerCallbackName ];
+    return @[ pushNotificationCallbackName, pushNotificationOpenedCallbackName, ratingWidgetCallbackName, widgetShownCallbackName, widgetClosedCallbackName, contentCallbackName, logListenerCallbackName, remoteConfigGlobalCallbackName ];
 }
 
 /**
@@ -415,7 +416,7 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     NSString *deviceID = [self textOrNil:json[@"deviceID"]];
     config.appKey = appkey;
     config.host = serverurl;
-    config.enrollABOnRCDownload = true;
+    config.alwaysUsePOST = YES;
 
     if (deviceID != nil) {
         if ([deviceID isEqual:@"TemporaryDeviceID"]) {
@@ -423,6 +424,9 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
         } else {
             config.deviceID = deviceID;
         }
+    }
+    if ([json[@"clearStoredDeviceID"] boolValue]) {
+        config.resetStoredDeviceID = YES;
     }
 
     id loggingEnabled = json[@"loggingEnabled"];
@@ -463,6 +467,9 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     } else if (consents != nil) {
         CountlyRNInternalLog(@"init, consents should be a feature name or a list of feature names, skipping them");
     }
+    if ([json[@"enableAllConsents"] boolValue]) {
+        config.enableAllConsents = YES;
+    }
 
     NSString *starRatingTextMessage = [self textOrNil:json[@"starRatingTextMessage"]];
     if (starRatingTextMessage) {
@@ -493,6 +500,10 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     NSNumber *maxStackTraceLinesPerThread = json[@"maxStackTraceLinesPerThread"];
     if (maxStackTraceLinesPerThread != nil) {
         [config.sdkInternalLimits setMaxStackTraceLinesPerThread:[maxStackTraceLinesPerThread intValue]];
+    }
+    NSNumber *maxValueSizePicture = json[@"maxValueSizePicture"];
+    if (maxValueSizePicture != nil) {
+        [config.sdkInternalLimits setMaxValueSizePicture:[maxValueSizePicture intValue]];
     }
     // Limits End -------------------------------------------
     NSNumber *timerInt = json[@"setZoneTimerInterval"];
@@ -565,6 +576,10 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
             return [CountlyReactNative isEchoOfRecordedJSFatal:crashData];
         };
     }
+    NSDictionary *customCrashSegmentation = json[@"customCrashSegmentation"];
+    if ([customCrashSegmentation isKindOfClass:[NSDictionary class]] && customCrashSegmentation.count > 0) {
+        config.crashSegmentation = customCrashSegmentation;
+    }
 
 #ifndef COUNTLY_EXCLUDE_PUSHNOTIFICATIONS
     NSDictionary *pushJson = json[@"pushNotification"];
@@ -600,6 +615,9 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
         if (ipAddress != nil && ![ipAddress isEqualToString:@"null"]) {
             config.IP = ipAddress;
         }
+    }
+    if ([json[@"disableLocation"] boolValue]) {
+        config.disableLocation = YES;
     }
 
     if (json[@"campaignType"]) {
@@ -641,6 +659,49 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
     // NSTimer repeats almost continuously for an interval of 0 or less, so the iOS SDK must never get one.
     if ([sessionUpdateTimerDelay isKindOfClass:[NSNumber class]] && [sessionUpdateTimerDelay intValue] >= 1) {
         config.updateSessionPeriod = [sessionUpdateTimerDelay intValue];
+    }
+
+    NSNumber *eventQueueSizeThreshold = json[@"eventQueueSizeThreshold"];
+    if ([eventQueueSizeThreshold isKindOfClass:[NSNumber class]] && [eventQueueSizeThreshold intValue] >= 1) {
+        config.eventSendThreshold = [eventQueueSizeThreshold unsignedIntegerValue];
+    }
+    NSNumber *maxRequestQueueSize = json[@"maxRequestQueueSize"];
+    if ([maxRequestQueueSize isKindOfClass:[NSNumber class]] && [maxRequestQueueSize intValue] >= 1) {
+        config.storedRequestsLimit = [maxRequestQueueSize unsignedIntegerValue];
+    }
+    NSNumber *requestDropAgeHours = json[@"requestDropAgeHours"];
+    if ([requestDropAgeHours isKindOfClass:[NSNumber class]] && [requestDropAgeHours intValue] >= 0) {
+        config.requestDropAgeHours = [requestDropAgeHours unsignedIntegerValue];
+    }
+
+    NSDictionary *metricOverride = [self textDictionary:json[@"metricOverride"]];
+    if (metricOverride.count > 0) {
+        config.customMetrics = metricOverride;
+    }
+
+    NSNumber *trackOrientationChanges = json[@"trackOrientationChanges"];
+    if ([trackOrientationChanges isKindOfClass:[NSNumber class]]) {
+        config.enableOrientationTracking = [trackOrientationChanges boolValue];
+    }
+
+    NSDictionary *userProperties = [self userPropertiesFromUserData:json[@"userProperties"]];
+    if (userProperties.count > 0) {
+        config.providedUserProperties = userProperties;
+    }
+
+    if ([json[@"enableRemoteConfigAutomaticTriggers"] boolValue]) {
+        config.enableRemoteConfigAutomaticTriggers = YES;
+    }
+    if ([json[@"enableRemoteConfigValueCaching"] boolValue]) {
+        config.enableRemoteConfigValueCaching = YES;
+    }
+    if ([json[@"enrollABOnRCDownload"] boolValue]) {
+        config.enrollABOnRCDownload = YES;
+    }
+    if ([json[@"remoteConfigGlobalCallback"] boolValue]) {
+        [config remoteConfigRegisterGlobalCallback:^(CLYRequestResult response, NSError *error, BOOL fullValueUpdate, NSDictionary<NSString *, CountlyRCData *> *downloadedValues) {
+          [self sendRemoteConfigDownloadResult:response error:error fullValueUpdate:fullValueUpdate downloadedValues:downloadedValues];
+        }];
     }
 
     NSDictionary *customNetworkRequestHeaders = json[@"customNetworkRequestHeaders"];
@@ -993,21 +1054,6 @@ RCT_EXPORT_METHOD(changeDeviceId : (NSArray *)arguments) {
         } else {
             [Countly.sharedInstance changeDeviceIDWithoutMerge:newDeviceID];
         }
-    });
-}
-
-RCT_EXPORT_METHOD(setHttpPostForced : (NSArray *)arguments) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NSString *isPost = [arguments objectAtIndex:0];
-      if (config == nil) {
-          config = CountlyConfig.new;
-      }
-
-      if ([isPost isEqual:@"1"]) {
-          config.alwaysUsePOST = YES;
-      } else {
-          config.alwaysUsePOST = NO;
-      }
     });
 }
 
@@ -1536,13 +1582,62 @@ RCT_EXPORT_METHOD(removeAllConsent) {
           return;
       }
 
-      NSString *reason = error.localizedDescription;
-      id serverResult = error.userInfo[@"result"];
-      if ([serverResult isKindOfClass:[NSString class]] && [serverResult length] > 0) {
-          reason = [NSString stringWithFormat:@"%@: %@", reason, serverResult];
-      }
-      callback(@[ [NSString stringWithFormat:@"There was an error while updating Remote Config: %@", reason] ]);
+      callback(@[ [NSString stringWithFormat:@"There was an error while updating Remote Config: %@", [self remoteConfigErrorReason:error]] ]);
     };
+}
+
+/**
+ * Describes why a remote config download failed, with the server's answer when the error carries one.
+ *
+ * @param error error of the download
+ * @return the reason as text, or nil when there is no error
+ */
+- (NSString *)remoteConfigErrorReason:(NSError *)error {
+    if (!error) {
+        return nil;
+    }
+
+    NSString *reason = error.localizedDescription;
+    id serverResult = error.userInfo[@"result"];
+    if ([serverResult isKindOfClass:[NSString class]] && [serverResult length] > 0) {
+        reason = [NSString stringWithFormat:@"%@: %@", reason, serverResult];
+    }
+    return reason;
+}
+
+/**
+ * Passes a remote config download result to the global callbacks of the JavaScript layer, as JSON text.
+ *
+ * @param response outcome of the download
+ * @param error error of the download, nil when there is none
+ * @param fullValueUpdate YES when all values were downloaded, NO for a download of some keys
+ * @param downloadedValues values the download returned
+ */
+- (void)sendRemoteConfigDownloadResult:(CLYRequestResult)response error:(NSError *)error fullValueUpdate:(BOOL)fullValueUpdate downloadedValues:(NSDictionary<NSString *, CountlyRCData *> *)downloadedValues {
+    NSMutableDictionary *values = NSMutableDictionary.new;
+    [downloadedValues enumerateKeysAndObjectsUsingBlock:^(NSString *key, CountlyRCData *data, BOOL *stop) {
+      values[key] = @{@"value" : data.value ?: [NSNull null], @"isCurrentUsersData" : @(data.isCurrentUsersData)};
+    }];
+
+    NSString *requestResult = @"ERROR";
+    if ([response isEqualToString:CLYResponseSuccess]) {
+        requestResult = @"SUCCESS";
+    } else if ([response isEqualToString:CLYResponseNetworkIssue]) {
+        requestResult = @"NETWORK_ISSUE";
+    }
+
+    NSDictionary *result = @{
+        @"requestResult" : requestResult,
+        @"error" : [self remoteConfigErrorReason:error] ?: [NSNull null],
+        @"fullValueUpdate" : @(fullValueUpdate),
+        @"downloadedValues" : values
+    };
+    NSString *resultJson = [self toJSONString:result];
+    if (!resultJson) {
+        CountlyRNInternalLog(@"remoteConfigGlobalCallback, could not pass the download result to JS");
+        return;
+    }
+    [self sendEventWithName:remoteConfigGlobalCallbackName body:resultJson];
 }
 
 /**

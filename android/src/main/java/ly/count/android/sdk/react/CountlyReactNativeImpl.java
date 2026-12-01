@@ -128,6 +128,7 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
     private static String pushNotificationCallbackName = "pushNotificationCallback";
     private static String pushNotificationOpenedCallbackName = "pushNotificationOpenedCallback";
     private static String logListenerCallbackName = "logListenerCallback";
+    private static String remoteConfigGlobalCallbackName = "remoteConfigGlobalCallback";
     private static final String POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS";
     private static final int POST_NOTIFICATIONS_API_LEVEL = 33;
     private static final int POST_NOTIFICATIONS_REQUEST_CODE = 1853;
@@ -630,7 +631,12 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                 config.setDeviceId(providedDeviceId);
             }
         });
-        config.enrollABOnRCDownload();
+        applyConfigStep("clearStoredDeviceID", () -> {
+            if (_config.optBoolean("clearStoredDeviceID", false)) {
+                config.enableClearStoredDeviceId();
+            }
+        });
+        config.setHttpPostForced(true);
         applyConfigStep("loggingEnabled", () -> {
             if (_config.has("loggingEnabled")) {
                 boolean isEnabled = _config.getBoolean("loggingEnabled");
@@ -667,6 +673,9 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             if (_config.has("consents")) {
                 List<String> consents = optionalStringList(_config, "consents");
                 config.setConsentEnabled(consents.toArray(new String[0]));
+            }
+            if (_config.optBoolean("enableAllConsents", false)) {
+                config.giveAllConsents();
             }
         });
         applyConfigStep("starRatingTexts", () -> {
@@ -758,11 +767,20 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             if (_config.has("maxStackTraceLineLength")) {
                 config.sdkInternalLimits.setMaxStackTraceLineLength(_config.getInt("maxStackTraceLineLength"));
             }
+            if (_config.has("maxValueSizePicture")) {
+                config.sdkInternalLimits.setMaxValueSizePicture(_config.getInt("maxValueSizePicture"));
+            }
         });
         applyConfigStep("crashReporting", () -> {
             if (_config.has("crashReporting")) {
                 config.crashes.enableCrashReporting();
                 config.crashes.setGlobalCrashFilterCallback(CountlyReactNativeImpl::isEchoOfRecordedJSFatal);
+            }
+        });
+        applyConfigStep("customCrashSegmentation", () -> {
+            JSONObject crashSegmentation = _config.optJSONObject("customCrashSegmentation");
+            if (crashSegmentation != null && crashSegmentation.length() > 0) {
+                config.crashes.setCustomCrashSegmentation(toMapObject(crashSegmentation));
             }
         });
         applyConfigStep("pushNotification", () -> {
@@ -801,6 +819,9 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             String ipAddress = optionalString(_config, "locationIpAddress");
             if (city != null || countryCode != null || gpsCoordinates != null || ipAddress != null) {
                 config.setLocation(countryCode, city, gpsCoordinates, ipAddress);
+            }
+            if (_config.optBoolean("disableLocation", false)) {
+                config.setDisableLocation();
             }
         });
         applyConfigStep("directAttribution", () -> {
@@ -868,6 +889,48 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
         applyConfigStep("sessionUpdateTimerDelay", () -> {
             if (_config.has("sessionUpdateTimerDelay")) {
                 config.setUpdateSessionTimerDelay(_config.getInt("sessionUpdateTimerDelay"));
+            }
+        });
+        applyConfigStep("queues", () -> {
+            if (_config.has("eventQueueSizeThreshold")) {
+                config.setEventQueueSizeToSend(_config.getInt("eventQueueSizeThreshold"));
+            }
+            if (_config.has("maxRequestQueueSize")) {
+                config.setMaxRequestQueueSize(_config.getInt("maxRequestQueueSize"));
+            }
+            if (_config.has("requestDropAgeHours")) {
+                config.setRequestDropAgeHours(_config.getInt("requestDropAgeHours"));
+            }
+        });
+        applyConfigStep("metricOverride", () -> {
+            JSONObject metricOverride = _config.optJSONObject("metricOverride");
+            if (metricOverride != null && metricOverride.length() > 0) {
+                config.setMetricOverride(toMapString(metricOverride));
+            }
+        });
+        applyConfigStep("trackOrientationChanges", () -> {
+            if (_config.has("trackOrientationChanges")) {
+                config.setTrackOrientationChanges(_config.getBoolean("trackOrientationChanges"));
+            }
+        });
+        applyConfigStep("userProperties", () -> {
+            JSONObject userProperties = _config.optJSONObject("userProperties");
+            if (userProperties != null && userProperties.length() > 0) {
+                config.setUserProperties(withWholeNumbersAsIntegers(toMapObject(userProperties)));
+            }
+        });
+        applyConfigStep("remoteConfig", () -> {
+            if (_config.optBoolean("enableRemoteConfigAutomaticTriggers", false)) {
+                config.enableRemoteConfigAutomaticTriggers();
+            }
+            if (_config.optBoolean("enableRemoteConfigValueCaching", false)) {
+                config.enableRemoteConfigValueCaching();
+            }
+            if (_config.optBoolean("enrollABOnRCDownload", false)) {
+                config.enrollABOnRCDownload();
+            }
+            if (_config.optBoolean("remoteConfigGlobalCallback", false)) {
+                config.RemoteConfigRegisterGlobalCallback(this::emitRemoteConfigDownloadResult);
             }
         });
         applyConfigStep("customNetworkRequestHeaders", () -> {
@@ -1259,16 +1322,6 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             } else {
                 Countly.sharedInstance().deviceId().changeWithoutMerge(newDeviceID);
             }
-        }
-    }
-
-    
-    public void setHttpPostForced(ReadableArray args) {
-        int isEnabled = Integer.parseInt(args.getString(0));
-        if (isEnabled == 1) {
-            config.setHttpPostForced(true);
-        } else {
-            config.setHttpPostForced(false);
         }
     }
 
@@ -2063,6 +2116,48 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                 callback.invoke("There was an error while updating Remote Config: " + reason);
             }
         };
+    }
+
+    /**
+     * Passes a remote config download result to the global callbacks of the JS layer, as JSON text.
+     *
+     * @param downloadResult outcome of the download
+     * @param error error message, null when there is none
+     * @param fullValueUpdate true when all values were downloaded, false for a download of some keys
+     * @param downloadedValues values the download returned
+     */
+    private void emitRemoteConfigDownloadResult(RequestResult downloadResult, String error, boolean fullValueUpdate, Map<String, RCData> downloadedValues) {
+        try {
+            JSONObject values = new JSONObject();
+            if (downloadedValues != null) {
+                for (Map.Entry<String, RCData> entry : downloadedValues.entrySet()) {
+                    RCData data = entry.getValue();
+                    if (data == null) {
+                        continue;
+                    }
+                    JSONObject value = new JSONObject();
+                    value.put("value", data.value == null ? JSONObject.NULL : data.value);
+                    value.put("isCurrentUsersData", data.isCurrentUsersData);
+                    values.put(entry.getKey(), value);
+                }
+            }
+
+            String requestResult = "ERROR";
+            if (downloadResult == RequestResult.Success) {
+                requestResult = "SUCCESS";
+            } else if (downloadResult == RequestResult.NetworkIssue) {
+                requestResult = "NETWORK_ISSUE";
+            }
+
+            JSONObject result = new JSONObject();
+            result.put("requestResult", requestResult);
+            result.put("error", error == null ? JSONObject.NULL : error);
+            result.put("fullValueUpdate", fullValueUpdate);
+            result.put("downloadedValues", values);
+            _reactContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit(remoteConfigGlobalCallbackName, result.toString());
+        } catch (Exception exception) {
+            log("remoteConfigGlobalCallback, could not pass the download result to JS", exception, LogLevel.ERROR);
+        }
     }
 
     public void remoteConfigUpdate(ReadableArray args, final Callback myCallback) {
