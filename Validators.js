@@ -177,6 +177,111 @@ function normalizeFeatureNames(features) {
 }
 
 /**
+ * Tells whether a value is a whole number from min to the largest 32-bit integer, the range the native SDKs take.
+ * @param {any} value : value to check
+ * @param {Number} min : smallest accepted value
+ * @returns {Boolean} true for a whole number in the range
+ */
+function isWholeNumberInRange(value, min) {
+    return Number.isInteger(value) && value >= min && value <= INT32_MAX;
+}
+
+/**
+ * Tells whether a value holds key/value pairs: an object that is not null and not a list.
+ * @param {any} value : value to check
+ * @returns {Boolean} true for an object of key/value pairs
+ */
+function isKeyValueObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Tells whether a value is a text, a number that JSON can carry, or a boolean.
+ * @param {any} value : value to check
+ * @returns {Boolean} true for a text, a finite number or a boolean
+ */
+function isTextNumberOrBoolean(value) {
+    return typeof value === "string" || (typeof value === "number" && Number.isFinite(value)) || typeof value === "boolean";
+}
+
+/**
+ * Keeps the metric overrides that have a name and a non-empty text value.
+ * @param {Object} metricOverride : metric names and their values
+ * @param {Function} warn : called with a message for every override that is skipped
+ * @returns {Object | null} a copy with the usable overrides, or null when the input is not an object or holds none
+ */
+function toMetricOverride(metricOverride, warn) {
+    if (!isKeyValueObject(metricOverride)) {
+        return null;
+    }
+    const overrides = {};
+    for (const key in metricOverride) {
+        const value = metricOverride[key];
+        if (key.length === 0) {
+            warn("skipping a metric override without a name");
+        } else if (typeof value === "string" && value.length > 0) {
+            overrides[key] = value;
+        } else {
+            warn(`skipping the metric override [${key}], its value should be a non-empty text, received type '${typeof value}'`);
+        }
+    }
+    return Object.keys(overrides).length > 0 ? overrides : null;
+}
+
+/**
+ * Prepares the user properties given at init for the native SDKs, without changing the given object.
+ * Values that are not a text, a number, a boolean or a list of those are skipped.
+ * As Countly.userDataBulk.setUserProperties does, "org" is sent as "organization" when that is not set, and a number "byear" as text.
+ * @param {Object} userProperties : user property names and their values
+ * @param {Function} warn : called with a message for every property that is skipped
+ * @returns {Object | null} a copy with the usable user properties, or null when the input is not an object or holds none
+ */
+function toUserProperties(userProperties, warn) {
+    if (!isKeyValueObject(userProperties)) {
+        return null;
+    }
+    const properties = {};
+    for (const key in userProperties) {
+        const value = userProperties[key];
+        if (isTextNumberOrBoolean(value) || (Array.isArray(value) && value.every(isTextNumberOrBoolean))) {
+            properties[key] = value;
+        } else {
+            warn(`skipping the user property [${key}], its value should be a text, a number, a boolean or a list of those, received type '${typeof value}'`);
+        }
+    }
+    if (properties.org && !properties.organization) {
+        properties.organization = properties.org;
+        delete properties.org;
+    }
+    if (typeof properties.byear === "number") {
+        properties.byear = properties.byear.toString();
+    }
+    return Object.keys(properties).length > 0 ? properties : null;
+}
+
+/**
+ * Keeps the crash segments that have a text, number or boolean value.
+ * @param {Object} crashSegmentation : segment names and their values
+ * @param {Function} warn : called with a message for every segment that is skipped
+ * @returns {Object | null} a copy with the usable segments, or null when the input is not an object or holds none
+ */
+function toCrashSegmentation(crashSegmentation, warn) {
+    if (!isKeyValueObject(crashSegmentation)) {
+        return null;
+    }
+    const segmentation = {};
+    for (const key in crashSegmentation) {
+        const value = crashSegmentation[key];
+        if (isTextNumberOrBoolean(value)) {
+            segmentation[key] = value;
+        } else {
+            warn(`skipping the crash segment [${key}], its value should be a text, a number or a boolean, received type '${typeof value}'`);
+        }
+    }
+    return Object.keys(segmentation).length > 0 ? segmentation : null;
+}
+
+/**
  * Validates event parameters.
  * It will log a message if any issue is found and return false.
  * If the parameters are valid, it will return true.
@@ -211,4 +316,4 @@ function areEventParametersValid(functionName, eventName, segmentation, eventCou
     return true;
 }
 
-export { validateUserDataValue as UserDataValue, validateUserDataInteger as UserDataInteger, validateString as String, validateParseInt as ParseInt, validateValidUserData as ValidUserData, validateUserDataType as UserDataType, validatePushAvailable as PushAvailable, areEventParametersValid, normalizeFeatureNames, INT32_MAX };
+export { validateUserDataValue as UserDataValue, validateUserDataInteger as UserDataInteger, validateString as String, validateParseInt as ParseInt, validateValidUserData as ValidUserData, validateUserDataType as UserDataType, validatePushAvailable as PushAvailable, areEventParametersValid, normalizeFeatureNames, isWholeNumberInRange, toMetricOverride, toUserProperties, toCrashSegmentation, INT32_MAX };

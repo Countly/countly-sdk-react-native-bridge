@@ -15,16 +15,26 @@ function createCountlyConfig() {
 
 const countlyConfig = createCountlyConfig();
 // Core initialization =======================================
-// .setDeviceID(Countly.TemporaryDeviceIDString) // Enable temporary id mode
+// .enableTemporaryDeviceIDMode() // Start in temporary device ID mode, when no device ID is set
+// .enableClearStoredDeviceID() // Clear the stored device ID at start, for development and testing
 // .setRequestTimeoutDuration(60) // Set custom request timeout duration in seconds (default is 30 seconds)
 // .setUpdateSessionTimerDelay(30) // Set how often session updates and queued events are sent, in seconds (default is 60 seconds)
+// .setEventQueueSizeToSend(10) // Send the recorded events once 10 of them are waiting (default is 100)
+// .setMaxRequestQueueSize(500) // Store at most 500 requests while the server cannot be reached (default is 1000)
+// .setRequestDropAgeHours(48) // Drop stored requests that are older than 48 hours (default keeps them all)
 // Manual session control is enabled above so the Sessions screen can exercise the session APIs.
 // .enableManualSessionControlHybridMode() // Enable hybrid manual session control
 // .addCustomNetworkRequestHeaders({ "X-Example": "CountlyRNExample" })
 // .enableCrashReporting() // Enable crash reporting to report unhandled crashes to Countly
+// .setCustomCrashSegmentation({ build: 'beta', store: 'demo' }) // Added to every recorded crash
 // .setRequiresConsent(true) // Set that consent should be required for features to work.
 // .giveConsent(['location', 'sessions', 'attribution', 'push', 'events', 'views', 'crashes', 'users', 'push', 'star-rating', 'apm', 'feedback', 'remote-config']) // give consent for specific features before init.
+// .giveAllConsents() // Give consent for every feature before init
 // .setLocation('TR', 'Istanbul', '41.0082,28.9784', '10.2.33.12') // Set user initial location.
+// .disableLocation() // Start with location tracking off
+// .setMetricOverride({ _carrier: 'Custom carrier' }) // Override device metrics or add custom ones
+// .setTrackOrientationChanges(false) // Stop recording the device orientation
+// .setUserProperties({ name: 'Ada Lovelace', plan: 'pro' }) // User properties sent right after init
 // .enableParameterTamperingProtection('salt') // Set the optional salt to be used for calculating the checksum of requested data which will be sent with each request
 // .disableAdditionalIntentRedirectionChecks() // Disable additional intent redirection checks
 // .disableSDKBehaviorSettingsUpdates() // Skip SDK behavior settings refresh requests
@@ -35,6 +45,14 @@ const countlyConfig = createCountlyConfig();
 // .setAutomaticViewTrackingExclusionList(['com.countly.demo.HiddenActivity']) // Android expects fully qualified activity names
 // .setGlobalViewSegmentation({ app: 'CountlyRNExample', environment: 'demo' }) // Applied to all subsequent views
 // .setSDKBehaviorSettings({}) // Provide SDK behavior settings from Countly server
+
+// Remote config ==============================================
+// .enableRemoteConfigAutomaticTriggers() // Download the values after init and after a device ID change
+// .enableRemoteConfigValueCaching() // Keep the values after a device ID change until the next download
+// .enrollABOnRCDownload() // Enroll the user in A/B tests with every remote config download
+// .remoteConfigRegisterGlobalCallback((requestResult, error, fullValueUpdate, downloadedValues) => {
+//     console.log('Remote config download', requestResult, error, fullValueUpdate, downloadedValues);
+// }) // Called after every remote config download
 
 // Push notification configuration ============================
 // .setPushTokenType(Countly.messagingMode.DEVELOPMENT) // iOS only
@@ -61,7 +79,8 @@ const countlyConfig = createCountlyConfig();
 //   .setMaxSegmentationValues(100)
 //   .setMaxBreadcrumbCount(100)
 //   .setMaxStackTraceLineLength(1000)
-//   .setMaxStackTraceLinesPerThread(30);
+//   .setMaxStackTraceLinesPerThread(30)
+//   .setMaxValueSizePicture(4096);
 
 // Countly Experimental features ==============================
 // countlyConfig.experimental

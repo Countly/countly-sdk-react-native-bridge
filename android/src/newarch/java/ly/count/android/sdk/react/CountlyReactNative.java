@@ -16,7 +16,6 @@ isInitialized(Promise promise)
 getCurrentDeviceId(Promise promise)
 getDeviceIDType(Promise promise)
 changeDeviceId(ReadableArray args)
-setHttpPostForced(ReadableArray args)
 pinnedCertificates(ReadableArray args)
 setLocation(ReadableArray args)
 disableLocation()
@@ -137,11 +136,6 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     @Override
     public void changeDeviceId(ReadableArray args) {
         this.impl.changeDeviceId(args);
-    }
-
-    @Override
-    public void setHttpPostForced(ReadableArray args) {
-        this.impl.setHttpPostForced(args);
     }
 
     @Override

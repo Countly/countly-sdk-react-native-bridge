@@ -1,5 +1,8 @@
 ## 26.8.0
-* ! Minor breaking change ! `Countly.remoteConfig.updateForKeysOnly` and `updateExceptKeys` now enroll the user only in the A/B tests of the downloaded keys in iOS, not in all running A/B tests.
+* ! Minor breaking change ! A remote config download no longer enrolls the user in A/B tests by default:
+  * Add `CountlyConfig.enrollABOnRCDownload()` to enroll the user with every download, as before.
+  * With it, `Countly.remoteConfig.updateForKeysOnly` and `updateExceptKeys` enroll the user only in the A/B tests of the downloaded keys in iOS, not in all running A/B tests.
+* ! Minor breaking change ! Every request is now sent as an HTTP POST. `Countly.setHttpPostForced` is deprecated and has no effect.
 * ! Minor breaking change ! `Countly.remoteConfig.getValue` now returns string values as strings in Android. Before, "2.10" came back as 2.1.
 * ! Minor breaking change ! `Countly.logException(exception, false)` now records a fatal crash.
 * ! Minor breaking change ! An uncaught JS error that crashes a release build is now recorded once, as a fatal crash with its JS stack, instead of twice.
@@ -19,7 +22,7 @@
   * In Android, call `setIntent(intent)` in your MainActivity's `onNewIntent` so a tap that brings back a stopped app is delivered too.
 * Added support for objects as campaign data in `recordDirectAttribution` and as values in `recordIndirectAttribution`, in `Countly` and in `CountlyConfig`.
 * Added the names "DEVELOPMENT", "PRODUCTION" and "ADHOC" as accepted values of `CountlyConfig.setPushTokenType`.
-* Added `CountlyConfig.setUpdateSessionTimerDelay(delay)` to set how often, in seconds, the SDK sends automatic session updates and the queued events. The default is 60 seconds, and a value that is not a whole number from 1 to 2147483647 is ignored with an error log.
+* Added `CountlyConfig.setUpdateSessionTimerDelay(delay)` to set how often, in seconds, the SDK sends automatic session updates and the queued events. The default is 60 seconds, and a value that is not a whole number from 1 to 2147483647 is ignored with a warning.
 * Added `Countly.changeServerUrl(serverUrl)` to change the server URL after init.
 * Added `Countly.changeAppKey(appKey)` to change the app key after init.
 * Added `Countly.flushQueues()` to delete the stored requests and events.
@@ -30,6 +33,13 @@
 * Added content triggers. While the content zone is entered, an event, view, session, user property, recorded exception or consent change that starts a journey or campaign with content now requests that content immediately. Turn them off with `CountlyConfig.content.disableAutoContentTriggers()`.
 * Added `CountlyConfig.enableRequestCompression()` for sending requests gzip-compressed to servers that support it.
 * Added `CountlyConfig.disableHealthCheck()` for turning off the SDK health check.
+* Added init config options of the underlying Android and iOS SDKs to `CountlyConfig`:
+  * `enableTemporaryDeviceIDMode()` and `enableClearStoredDeviceID()` for the device ID the SDK starts with.
+  * `setEventQueueSizeToSend(threshold)`, `setMaxRequestQueueSize(maxSize)` and `setRequestDropAgeHours(dropAgeHours)` for the event and request queues.
+  * `giveAllConsents()` and `disableLocation()`.
+  * `setMetricOverride(metricOverride)`, `setTrackOrientationChanges(shouldTrackOrientation)`, `setUserProperties(userProperties)` and `setCustomCrashSegmentation(crashSegmentation)`.
+  * `enableRemoteConfigAutomaticTriggers()`, `enableRemoteConfigValueCaching()` and `remoteConfigRegisterGlobalCallback(callback)`, whose callback gets the result of every remote config download.
+  * `sdkInternalLimits.setMaxValueSizePicture(pictureValueSizeLimit)`.
 * Improved journey triggers set in SDK behavior settings. Their events and views now request content immediately, the same way as content triggers.
 
 * Mitigated remote config update issues:
