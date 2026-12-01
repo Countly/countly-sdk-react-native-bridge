@@ -6,12 +6,15 @@
 #
 # The bridge version comes from package.json and must also be in package-lock.json (twice), CountlyReactNative.podspec,
 # the Android and the iOS bridge version strings, and the first CHANGELOG.md heading. That heading is "## <version>", or
-# "## <version>-np" in the no-push package, or "## XX.XX.XX" while the next release is not decided.
+# "## <version>-np" in the no-push package, or "## XX.XX.XX" while the next release is not decided. With --release, as
+# the Release workflow runs it, the heading must be the release tag: "## <version>", or "## <version>-np" in the no-push
+# package.
 #
 # The Android SDK version comes from android/build.gradle, and the newest "underlying Android SDK version" line of
 # CHANGELOG.md must name it. The iOS SDK version comes from the copied iOS SDK (ios/src/CountlyCommon.m), and the two
 # podspecs of the copy and the newest "underlying iOS SDK version" line of CHANGELOG.md must name it.
 
+import argparse
 import json
 import re
 import sys
@@ -19,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 UNRELEASED = "XX.XX.XX"
+NO_PUSH_PACKAGE = "countly-sdk-react-native-bridge-np"
 ANDROID_BRIDGE = "android/src/main/java/ly/count/android/sdk/react/CountlyReactNativeImpl.java"
 IOS_BRIDGE = "ios/src/CountlyReactNative.m"
 
@@ -41,6 +45,10 @@ def find(pattern, relative, what):
 
 def main():
     """Collects every version, prints them, and exits non-zero when one disagrees with its source."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", action="store_true",
+                        help="require the first CHANGELOG.md heading to be the release tag")
+    release = parser.parse_args().release
     failures = []
 
     def expect(what, relative, actual, expected, source):
@@ -66,7 +74,10 @@ def main():
            find(r'kCountlyReactNativeSDKVersion\s*=\s*@"([^"]+)"', IOS_BRIDGE, "bridge version"), version,
            "package.json")
     heading = find(r"^## (\S+)\s*$", "CHANGELOG.md", "first version heading")
-    if heading == UNRELEASED:
+    if release:
+        tag = version + "-np" if package["name"] == NO_PUSH_PACKAGE else version
+        expect("CHANGELOG.md first heading (release tag)", "CHANGELOG.md", heading, tag, "package.json")
+    elif heading == UNRELEASED:
         print("  %-48s %-14s %s" % ("CHANGELOG.md first heading", heading, "not released yet"))
     else:
         expect("CHANGELOG.md first heading", "CHANGELOG.md", heading.removesuffix("-np"), version, "package.json")

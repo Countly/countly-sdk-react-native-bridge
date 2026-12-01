@@ -1,0 +1,132 @@
+# Stages a new version on npm and drafts its GitHub release when a release pull request merges into master or
+# master-np. The package name comes from package.json, so this file releases countly-sdk-react-native-bridge from master
+# and countly-sdk-react-native-bridge-np from master-np. npm's trusted publisher setting lets this workflow only stage:
+# a version becomes public when a maintainer approves it in the Staged Packages tab on npmjs.com. Publishing the draft
+# release after that starts the Release Notice workflow.
+name: Release
+
+on:
+  push:
+    branches: [master, master-np]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-latest
+    outputs:
+      package: ${{ steps.version.outputs.package }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check whether this version is on npm already
+        id: version
+        run: |
+          PACKAGE=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          # The no-push package marks its tags and CHANGELOG headings with -np.
+          case "$PACKAGE" in
+            *-np) TAG="$VERSION-np" ;;
+            *) TAG="$VERSION" ;;
+          esac
+          {
+            echo "package=$PACKAGE"
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
+          STATUS=0
+          PUBLISHED=$(npm view "$PACKAGE@$VERSION" version 2> "$RUNNER_TEMP/npm-view-error.txt") || STATUS=$?
+          if [ "$STATUS" -eq 0 ] && [ "$PUBLISHED" = "$VERSION" ]; then
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$PACKAGE $VERSION is on npm already, nothing to release"
+          elif [ "$STATUS" -eq 0 ] || grep -q E404 "$RUNNER_TEMP/npm-view-error.txt"; then
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/npm-view-error.txt"
+            echo "::error::Could not check whether $PACKAGE $VERSION is on npm"
+            exit 1
+          fi
+      - name: Check that every file names the release version
+        if: steps.version.outputs.new == 'true'
+        run: python3 .github/scripts/check_versions.py --release
+
+  stage:
+    name: Stage on npm
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    # A maintainer approves this job through the npm environment, which npm's trusted publisher setting also names.
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          # npm stage needs npm 11.15.0 or newer, which only Node 24.18.0 and newer ship.
+          check-latest: true
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Stage the package on npm
+        env:
+          PACKAGE: ${{ needs.version.outputs.package }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [ "$(npm view "$PACKAGE@$VERSION" version 2> /dev/null)" = "$VERSION" ]; then
+            echo "::notice::$PACKAGE $VERSION is on npm already, staging is skipped"
+          elif ! npm stage publish; then
+            echo "::error::Staging $PACKAGE $VERSION failed. If $VERSION is in the Staged Packages tab on npmjs.com already, approve or reject it there"
+            exit 1
+          fi
+
+  # A draft release sends no notice; publishing it after the npm approval starts the Release Notice workflow.
+  draft:
+    name: Draft the GitHub release
+    needs: [version, stage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create the draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PACKAGE: ${{ needs.version.outputs.package }}
+          VERSION: ${{ needs.version.outputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "::notice::The GitHub release $TAG exists already"
+          else
+            # The notes are the first CHANGELOG section without its heading.
+            awk '/^## / { if (seen++) exit; next } seen' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+            gh release create "$TAG" --draft --title "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md" --target "$GITHUB_SHA"
+          fi
+          URL=$(gh release view "$TAG" --json url --jq .url)
+          {
+            echo "### Next steps for $PACKAGE $VERSION"
+            echo "1. Check that the CI of $GITHUB_SHA passed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
+            echo "2. Approve $VERSION in the Staged Packages tab of https://www.npmjs.com/package/$PACKAGE"
+            echo "3. Publish the draft release, which sends the release notice: $URL"
+          } >> "$GITHUB_STEP_SUMMARY"
