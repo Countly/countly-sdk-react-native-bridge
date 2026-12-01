@@ -52,6 +52,8 @@ let _ratingWidgetListener;
 const ratingWidgetCallbackName = "ratingWidgetCallback";
 const pushNotificationCallbackName = "pushNotificationCallback";
 const pushNotificationOpenedCallbackName = "pushNotificationOpenedCallback";
+const logListenerCallbackName = "logListenerCallback";
+const remoteConfigGlobalCallbackName = "remoteConfigGlobalCallback";
 
 function removeSubscription(stateKey) {
     const subscription = _state[stateKey];
@@ -70,10 +72,44 @@ function createInactiveSubscription() {
     return { remove() {} };
 }
 
+/**
+ * Passes a remote config download result of the native SDK to the callbacks set with CountlyConfig.remoteConfigRegisterGlobalCallback.
+ * A callback that throws is logged and does not stop the callbacks after it.
+ *
+ * @param {function[]} callbacks - the registered global callbacks
+ * @param {string} data - the download result as JSON text: requestResult, error, fullValueUpdate and downloadedValues
+ */
+function notifyRemoteConfigGlobalCallbacks(callbacks, data) {
+    let result;
+    try {
+        result = JSON.parse(data);
+    } catch (error) {
+        L.e(`remoteConfigGlobalCallback, could not read the download result: ${error}`);
+        return;
+    }
+    if (!result || typeof result !== "object") {
+        L.e("remoteConfigGlobalCallback, could not read the download result");
+        return;
+    }
+    L.d(`remoteConfigGlobalCallback, request result: [${result.requestResult}], error: [${result.error}], full value update: [${result.fullValueUpdate}]`);
+    const error = typeof result.error === "string" ? result.error : null;
+    const downloadedValues = result.downloadedValues && typeof result.downloadedValues === "object" ? result.downloadedValues : {};
+    callbacks.forEach((callback) => {
+        try {
+            callback(result.requestResult, error, result.fullValueUpdate === true, downloadedValues);
+        } catch (callbackError) {
+            L.e(`remoteConfigGlobalCallback, a global callback failed: ${callbackError}`);
+        }
+    });
+}
+
 function resetBridgeStateForTesting() {
     removeSubscription("globalContentCallbackSubscription");
+    removeSubscription("logListenerSubscription");
+    removeSubscription("remoteConfigGlobalCallbackSubscription");
     removeSubscription("widgetShownCallback");
     removeSubscription("widgetClosedCallback");
+    L.setListener(null);
 
     if (_ratingWidgetListener && typeof _ratingWidgetListener.remove === "function") {
         _ratingWidgetListener.remove();
@@ -210,7 +246,7 @@ if (/android/.exec(Platform.OS)) {
     Countly.messagingMode.DEVELOPMENT = "2";
 }
 Countly.webViewDisplayOption = { IMMERSIVE: "IMMERSIVE", SAFE_AREA: "SAFE_AREA" };
-Countly.TemporaryDeviceIDString = "TemporaryDeviceID";
+Countly.TemporaryDeviceIDString = Utils.TEMPORARY_DEVICE_ID;
 
 /**
  * Initialize Countly
@@ -227,8 +263,9 @@ Countly.initWithConfig = async function (countlyConfig) {
         L.e("init, config should not be null or undefined");
         return;
     }
+    L.setListener(countlyConfig._logListener);
     if (countlyConfig.deviceID !== undefined && countlyConfig.deviceID !== null && (typeof countlyConfig.deviceID !== "string" || countlyConfig.deviceID === "")) {
-        L.e("init, Device ID during init must be a non-empty string. Value will be ignored and the SDK will generate one.");
+        L.w("init, Device ID during init must be a non-empty string. Value will be ignored and the SDK will generate one.");
     }
     if (typeof countlyConfig.serverURL !== "string" || countlyConfig.serverURL === "") {
         L.e("init, Server URL during init must be a non-empty string");
@@ -251,6 +288,20 @@ Countly.initWithConfig = async function (countlyConfig) {
             }
         });
     }
+    removeSubscription("logListenerSubscription");
+    if (countlyConfig._logListener) {
+        _state.logListenerSubscription = eventEmitter.addListener(logListenerCallbackName, (data) => {
+            L.notifyListener(data.message, data.level);
+        });
+    }
+    removeSubscription("remoteConfigGlobalCallbackSubscription");
+    const remoteConfigGlobalCallbacks = countlyConfig._remoteConfigGlobalCallbacks;
+    if (Array.isArray(remoteConfigGlobalCallbacks) && remoteConfigGlobalCallbacks.length > 0) {
+        const callbacks = remoteConfigGlobalCallbacks.slice();
+        _state.remoteConfigGlobalCallbackSubscription = eventEmitter.addListener(remoteConfigGlobalCallbackName, (data) => {
+            notifyRemoteConfigGlobalCallbacks(callbacks, data);
+        });
+    }
     const args = [];
     const argsMap = Utils.configToJson(countlyConfig);
     const argsString = JSON.stringify(argsMap);
@@ -260,6 +311,8 @@ Countly.initWithConfig = async function (countlyConfig) {
     } catch (error) {
         L.e(`init, native init failed: ${error && error.message ? error.message : String(error)}`);
         removeSubscription("globalContentCallbackSubscription");
+        removeSubscription("logListenerSubscription");
+        removeSubscription("remoteConfigGlobalCallbackSubscription");
         return;
     }
     if (countlyConfig._crashReporting) {
@@ -468,16 +521,10 @@ Countly.disableLocation = function () {
 };
 
 /**
- *
- * Set to "true" if you want HTTP POST to be used for all requests
- * Should be called before Countly init
- * @param {boolean} forceHttp force http post for all requests.
+ * @deprecated in 26.8.0 : the SDK sends every request as an HTTP POST, so this call has no effect.
  */
-Countly.setHttpPostForced = function (boolean = true) {
-    L.d(`setHttpPostForced, Setting http post forced to: [${boolean}]`);
-    const args = [];
-    args.push(boolean ? "1" : "0");
-    CountlyNativeModule.setHttpPostForced(args);
+Countly.setHttpPostForced = function () {
+    L.w("setHttpPostForced, setHttpPostForced is deprecated and has no effect, the SDK sends every request as an HTTP POST.");
 };
 
 /**
@@ -1724,6 +1771,96 @@ Countly.removeDifferentAppKeysFromQueue = function () {
     }
     L.d("removeDifferentAppKeysFromQueue, Removing all requests with a different app key in request queue");
     CountlyNativeModule.removeDifferentAppKeysFromQueue();
+};
+
+/**
+ * Sends the requests to another server from now on, for example when the app moves to another server.
+ * The requests already in the queue, the immediate requests and the web views opened after the call use the new server too.
+ * The app key stays, and the URL is kept in memory only: the next init uses the one in the config.
+ * In Android, an invalid URL, or an "http" URL while certificate pinning is set, is ignored with an error log. After a change,
+ * the SDK sends the push token and the consent state to the new server and fetches the SDK behavior settings and the remote
+ * config values from it, as after init. In iOS, the URL is used as given, so pass a valid one, and call 'sendPushToken' and
+ * 'remoteConfig.update' again when the new server needs them.
+ * Should be called after init.
+ * @param {string} serverUrl the new server URL, for example "https://your.server.ly"
+ * @return {string | void} error message or void
+ */
+Countly.changeServerUrl = function (serverUrl) {
+    if (!_state.isInitialized) {
+        const message = "'init' must be called before 'changeServerUrl'";
+        L.e(`changeServerUrl, ${message}`);
+        return message;
+    }
+    const message = Validate.String(serverUrl, "serverUrl", "changeServerUrl");
+    if (message) {
+        L.w(`changeServerUrl, ${message}`);
+        return message;
+    }
+    L.i(`changeServerUrl, Changing the server URL to: [${serverUrl}]`);
+    CountlyNativeModule.changeServerUrl([serverUrl]);
+};
+
+/**
+ * Reports to another app from now on, for example when a white label app learns at login which customer it belongs to.
+ * Before the switch, the running views stop, the recorded events are packed into a request and the running session ends,
+ * all with the old app key. After it, a session begins for the new app if one was running, and the views start again
+ * unless 'disableViewRestartForManualRecording' is set without automatic view tracking.
+ * Requests already in the queue keep the app key they were created with: call 'replaceAllAppKeysInQueueWithCurrentAppKey'
+ * to send them to the new app, or 'removeDifferentAppKeysFromQueue' to drop them.
+ * The device ID, consent and server URL stay, and the key is kept in memory only: the next init uses the one in the config.
+ * In Android, the "YOUR_APP_KEY" placeholder and the current key are ignored, and the new app then gets the push token,
+ * the consent state, its SDK behavior settings and its remote config values, as after init. In iOS, only an automatic
+ * session ends and begins again, running APM traces are cancelled, and 'sendPushToken' and 'remoteConfig.update' have to
+ * be called again when the new app needs them.
+ * Should be called after init.
+ * @param {string} appKey the app key of the new app
+ * @return {string | void} error message or void
+ */
+Countly.changeAppKey = function (appKey) {
+    if (!_state.isInitialized) {
+        const message = "'init' must be called before 'changeAppKey'";
+        L.e(`changeAppKey, ${message}`);
+        return message;
+    }
+    const message = Validate.String(appKey, "appKey", "changeAppKey");
+    if (message) {
+        L.w(`changeAppKey, ${message}`);
+        return message;
+    }
+    L.i(`changeAppKey, Changing the app key to: [${appKey}]`);
+    CountlyNativeModule.changeAppKey([appKey]);
+};
+
+/**
+ * Deletes the stored requests and the recorded events that are not in a request yet.
+ * Started timed events, running views and pending user profile changes are kept, and a request already on its way is not stopped.
+ * Should be called after init.
+ * @return {string | void} error message or void
+ */
+Countly.flushQueues = function () {
+    if (!_state.isInitialized) {
+        const message = "'init' must be called before 'flushQueues'";
+        L.e(`flushQueues, ${message}`);
+        return message;
+    }
+    L.i("flushQueues, Deleting the stored requests and the recorded events");
+    CountlyNativeModule.flushQueues();
+};
+
+/**
+ * Packs the recorded events into a request and starts sending the stored requests now, without waiting for the next timer tick.
+ * The backoff mechanism and the temporary device ID mode still hold the requests back.
+ * Should be called after init.
+ * @return {string | void} error message or void
+ */
+Countly.attemptToSendStoredRequests = function () {
+    if (!_state.isInitialized) {
+        const message = "'init' must be called before 'attemptToSendStoredRequests'";
+        L.e(`attemptToSendStoredRequests, ${message}`);
+        return message;
+    }
+    L.i("attemptToSendStoredRequests, Sending the recorded events and the stored requests");
+    CountlyNativeModule.attemptToSendStoredRequests();
 };
 
 /**

@@ -58,11 +58,6 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     }
 
     @ReactMethod
-    public void setHttpPostForced(ReadableArray args) {
-        this.impl.setHttpPostForced(args);
-    }
-
-    @ReactMethod
     public void pinnedCertificates(ReadableArray args) {
         this.impl.pinnedCertificates(args);
     }
@@ -440,6 +435,42 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     @ReactMethod
     public void removeDifferentAppKeysFromQueue() {
         this.impl.removeDifferentAppKeysFromQueue();
+    }
+
+    /**
+     * Sends the requests to another server from now on.
+     *
+     * @param args the new server URL at index 0
+     */
+    @ReactMethod
+    public void changeServerUrl(ReadableArray args) {
+        this.impl.changeServerUrl(args);
+    }
+
+    /**
+     * Reports to another app from now on.
+     *
+     * @param args the app key of the new app at index 0
+     */
+    @ReactMethod
+    public void changeAppKey(ReadableArray args) {
+        this.impl.changeAppKey(args);
+    }
+
+    /**
+     * Deletes the stored requests and the recorded events that are not in a request yet.
+     */
+    @ReactMethod
+    public void flushQueues() {
+        this.impl.flushQueues();
+    }
+
+    /**
+     * Packs the recorded events into a request and starts sending the stored requests now.
+     */
+    @ReactMethod
+    public void attemptToSendStoredRequests() {
+        this.impl.attemptToSendStoredRequests();
     }
 
     @ReactMethod

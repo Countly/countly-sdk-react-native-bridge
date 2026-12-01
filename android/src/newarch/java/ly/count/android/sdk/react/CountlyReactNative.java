@@ -16,7 +16,6 @@ isInitialized(Promise promise)
 getCurrentDeviceId(Promise promise)
 getDeviceIDType(Promise promise)
 changeDeviceId(ReadableArray args)
-setHttpPostForced(ReadableArray args)
 pinnedCertificates(ReadableArray args)
 setLocation(ReadableArray args)
 disableLocation()
@@ -137,11 +136,6 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     @Override
     public void changeDeviceId(ReadableArray args) {
         this.impl.changeDeviceId(args);
-    }
-
-    @Override
-    public void setHttpPostForced(ReadableArray args) {
-        this.impl.setHttpPostForced(args);
     }
 
     @Override
@@ -520,6 +514,42 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     @Override
     public void removeDifferentAppKeysFromQueue() {
         this.impl.removeDifferentAppKeysFromQueue();
+    }
+
+    /**
+     * Sends the requests to another server from now on.
+     *
+     * @param args the new server URL at index 0
+     */
+    @Override
+    public void changeServerUrl(ReadableArray args) {
+        this.impl.changeServerUrl(args);
+    }
+
+    /**
+     * Reports to another app from now on.
+     *
+     * @param args the app key of the new app at index 0
+     */
+    @Override
+    public void changeAppKey(ReadableArray args) {
+        this.impl.changeAppKey(args);
+    }
+
+    /**
+     * Deletes the stored requests and the recorded events that are not in a request yet.
+     */
+    @Override
+    public void flushQueues() {
+        this.impl.flushQueues();
+    }
+
+    /**
+     * Packs the recorded events into a request and starts sending the stored requests now.
+     */
+    @Override
+    public void attemptToSendStoredRequests() {
+        this.impl.attemptToSendStoredRequests();
     }
 
     @Override

@@ -14,7 +14,6 @@ function createNativeModuleMock(overrides = {}) {
         setLoggingEnabled: jest.fn(),
         setLocation: jest.fn(),
         disableLocation: jest.fn(),
-        setHttpPostForced: jest.fn(),
         addCrashLog: jest.fn(),
         recordMetrics: jest.fn(),
         logException: jest.fn(),
@@ -71,6 +70,10 @@ function createNativeModuleMock(overrides = {}) {
         recordDirectAttribution: jest.fn(),
         recordIndirectAttribution: jest.fn(),
         removeDifferentAppKeysFromQueue: jest.fn(),
+        changeServerUrl: jest.fn(),
+        changeAppKey: jest.fn(),
+        flushQueues: jest.fn(),
+        attemptToSendStoredRequests: jest.fn(),
         appLoadingFinished: jest.fn(),
         setCustomMetrics: jest.fn(),
         enterContentZone: jest.fn(),
@@ -193,10 +196,12 @@ test('initWithConfig serializes 26.1.0 init options and wires the global content
         .addCustomNetworkRequestHeaders({ Authorization: 'Bearer token', 'X-Countly': 'bridge' })
         .disableSDKBehaviorSettingsUpdates()
         .disableBackoffMechanism()
+        .enableRequestCompression()
+        .disableHealthCheck()
         .disableGradualRequestCleaner()
         .disableViewRestartForManualRecording();
 
-    config.content.setGlobalContentCallback(contentCallback).setWebViewDisplayOption(Countly.webViewDisplayOption.SAFE_AREA);
+    config.content.setGlobalContentCallback(contentCallback).setWebViewDisplayOption(Countly.webViewDisplayOption.SAFE_AREA).disableAutoContentTriggers();
 
     await Countly.initWithConfig(config);
 
@@ -215,10 +220,13 @@ test('initWithConfig serializes 26.1.0 init options and wires the global content
         customNetworkRequestHeaders: { Authorization: 'Bearer token', 'X-Countly': 'bridge' },
         disableSDKBehaviorSettingsUpdates: true,
         disableBackoffMechanism: true,
+        enableRequestCompression: true,
+        disableHealthCheck: true,
         disableGradualRequestCleaner: true,
         disableViewRestartForManualRecording: true,
         setGlobalContentCallback: true,
         webViewDisplayOption: Countly.webViewDisplayOption.SAFE_AREA,
+        disableAutoContentTriggers: true,
     });
     expect(listeners.map((listener) => listener.eventName)).toContain('globalContentCallback');
     expect(CountlyState.isInitialized).toBe(true);
@@ -237,6 +245,134 @@ test('initWithConfig leaves out empty, null and non-text device IDs so the SDK g
     const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
     await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key').setDeviceID('device-1'));
     expect(getNativeInitPayload(nativeModule).deviceID).toBe('device-1');
+});
+
+test('initWithConfig hands the session update timer delay to the native SDK', async () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
+    await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key').setUpdateSessionTimerDelay(5));
+
+    expect(nativeModule.init).toHaveBeenCalledTimes(1);
+    expect(getNativeInitPayload(nativeModule).sessionUpdateTimerDelay).toBe(5);
+});
+
+test('initWithConfig hands the device ID, queue, consent, location, metric, user property, remote config and crash options to the native SDK', async () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
+    const config = new CountlyConfig('https://server.count.ly', 'app-key')
+        .enableTemporaryDeviceIDMode()
+        .enableClearStoredDeviceID()
+        .setEventQueueSizeToSend(5)
+        .setMaxRequestQueueSize(500)
+        .setRequestDropAgeHours(24)
+        .giveAllConsents()
+        .disableLocation()
+        .setMetricOverride({ _carrier: 'Custom carrier' })
+        .setTrackOrientationChanges(false)
+        .setUserProperties({ name: 'Config User', plan: 'pro' })
+        .enableRemoteConfigAutomaticTriggers()
+        .enableRemoteConfigValueCaching()
+        .enrollABOnRCDownload()
+        .setCustomCrashSegmentation({ build: 'beta' });
+    config.sdkInternalLimits.setMaxValueSizePicture(2048);
+
+    await Countly.initWithConfig(config);
+
+    expect(nativeModule.init).toHaveBeenCalledTimes(1);
+    expect(getNativeInitPayload(nativeModule)).toMatchObject({
+        deviceID: Countly.TemporaryDeviceIDString,
+        clearStoredDeviceID: true,
+        eventQueueSizeThreshold: 5,
+        maxRequestQueueSize: 500,
+        requestDropAgeHours: 24,
+        enableAllConsents: true,
+        disableLocation: true,
+        metricOverride: { _carrier: 'Custom carrier' },
+        trackOrientationChanges: false,
+        userProperties: { name: 'Config User', plan: 'pro' },
+        enableRemoteConfigAutomaticTriggers: true,
+        enableRemoteConfigValueCaching: true,
+        enrollABOnRCDownload: true,
+        customCrashSegmentation: { build: 'beta' },
+        maxValueSizePicture: 2048,
+    });
+    expect(getNativeInitPayload(nativeModule)).not.toHaveProperty('remoteConfigGlobalCallback');
+});
+
+test('initWithConfig asks for A/B test enrollment on remote config download only when the config enables it', async () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
+
+    await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key'));
+
+    expect(getNativeInitPayload(nativeModule)).not.toHaveProperty('enrollABOnRCDownload');
+});
+
+test('setHttpPostForced is deprecated: it logs a warning and calls nothing in the native SDK', () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
+    const info = jest.spyOn(console, 'info').mockImplementation(() => {});
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    new CountlyConfig('https://server.count.ly', 'app-key').setLoggingEnabled(true);
+
+    expect(() => Countly.setHttpPostForced(false)).not.toThrow();
+    expect(() => Countly.setHttpPostForced()).not.toThrow();
+
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('setHttpPostForced is deprecated and has no effect'));
+    expect(nativeModule.setHttpPostForced).toBeUndefined();
+    info.mockRestore();
+    warn.mockRestore();
+});
+
+test('initWithConfig calls every remote config global callback with the download result of the native SDK', async () => {
+    const { Countly, CountlyConfig, nativeModule, listeners, emit } = loadCountlyBridge();
+    const first = jest.fn();
+    const second = jest.fn();
+    const config = new CountlyConfig('https://server.count.ly', 'app-key').remoteConfigRegisterGlobalCallback(first).remoteConfigRegisterGlobalCallback(second);
+
+    await Countly.initWithConfig(config);
+
+    expect(getNativeInitPayload(nativeModule).remoteConfigGlobalCallback).toBe(true);
+    expect(listeners.map((listener) => listener.eventName)).toContain('remoteConfigGlobalCallback');
+
+    const downloadedValues = { banner: { value: { color: 'red' }, isCurrentUsersData: true }, limit: { value: 5, isCurrentUsersData: true } };
+    emit('remoteConfigGlobalCallback', JSON.stringify({ requestResult: 'SUCCESS', error: null, fullValueUpdate: true, downloadedValues }));
+
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(first).toHaveBeenCalledWith('SUCCESS', null, true, downloadedValues);
+    expect(second).toHaveBeenCalledWith('SUCCESS', null, true, downloadedValues);
+
+    emit('remoteConfigGlobalCallback', JSON.stringify({ requestResult: 'NETWORK_ISSUE', error: 'no connection', fullValueUpdate: false }));
+
+    expect(first).toHaveBeenLastCalledWith('NETWORK_ISSUE', 'no connection', false, {});
+    expect(second).toHaveBeenCalledTimes(2);
+});
+
+test('a remote config global callback that throws, or a result that cannot be read, does not stop the other callbacks', async () => {
+    const { Countly, CountlyConfig, emit } = loadCountlyBridge();
+    const failing = jest.fn(() => {
+        throw new Error('callback failed');
+    });
+    const second = jest.fn();
+
+    await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key').remoteConfigRegisterGlobalCallback(failing).remoteConfigRegisterGlobalCallback(second));
+
+    expect(() => emit('remoteConfigGlobalCallback', 'not json')).not.toThrow();
+    expect(failing).not.toHaveBeenCalled();
+    expect(second).not.toHaveBeenCalled();
+
+    expect(() => emit('remoteConfigGlobalCallback', JSON.stringify({ requestResult: 'ERROR', error: 'server error', fullValueUpdate: true, downloadedValues: {} }))).not.toThrow();
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledWith('ERROR', 'server error', true, {});
+});
+
+test('initWithConfig listens for remote config results only when a global callback is set, and stops when the native init fails', async () => {
+    const withoutCallback = loadCountlyBridge();
+    await withoutCallback.Countly.initWithConfig(new withoutCallback.CountlyConfig('https://server.count.ly', 'app-key'));
+    expect(withoutCallback.listeners.map((listener) => listener.eventName)).not.toContain('remoteConfigGlobalCallback');
+
+    const failingInit = loadCountlyBridge({ nativeOverrides: { init: jest.fn().mockRejectedValue(new Error('native init failed')) } });
+    await failingInit.Countly.initWithConfig(new failingInit.CountlyConfig('https://server.count.ly', 'app-key').remoteConfigRegisterGlobalCallback(jest.fn()));
+    const subscription = failingInit.listeners.find((listener) => listener.eventName === 'remoteConfigGlobalCallback');
+    expect(subscription.removed).toBe(true);
+    expect(failingInit.CountlyState.isInitialized).toBe(false);
 });
 
 test('the JS crash title names the function and only the bundle file name, for debug URLs and embedded bundle paths', async () => {
@@ -518,7 +654,6 @@ test('notification, location, trace, and attribution helpers forward expected pa
     expect(nativeModule.sendPushToken).toHaveBeenCalledWith(['push-token']);
     expect(nativeModule.registerForNotification).toHaveBeenCalledWith([]);
     expect(nativeModule.setLoggingEnabled).toHaveBeenCalledWith([false]);
-    expect(nativeModule.setHttpPostForced).toHaveBeenCalledWith(['0']);
     expect(nativeModule.setEventSendThreshold).toHaveBeenCalledWith(['11']);
     expect(nativeModule.askForNotificationPermission).toHaveBeenCalledWith(['ding.wav']);
     expect(nativeModule.setLocation).toHaveBeenCalledWith(['US', 'Boston', '1.2,3.4', '8.8.8.8']);
@@ -538,6 +673,50 @@ test('notification, location, trace, and attribution helpers forward expected pa
     expect(pushListener).toHaveBeenCalledWith({ aps: { alert: 'hi' } });
     expect(starRatingCallback).toHaveBeenCalledWith('rated');
     expect(typeof notificationSubscription.remove).toBe('function');
+});
+
+test('server URL, app key and queue calls guard before init, refuse a missing value and leave the rest to the native SDK', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const infoSpy = jest.spyOn(console, 'info').mockImplementation(() => {});
+    const debugSpy = jest.spyOn(console, 'debug').mockImplementation(() => {});
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge({ platform: 'android' });
+    const config = new CountlyConfig('https://server.count.ly', 'app-key').setLoggingEnabled(true);
+
+    expect(Countly.changeServerUrl('https://other.count.ly')).toBe("'init' must be called before 'changeServerUrl'");
+    expect(Countly.changeAppKey('other-app-key')).toBe("'init' must be called before 'changeAppKey'");
+    expect(Countly.flushQueues()).toBe("'init' must be called before 'flushQueues'");
+    expect(Countly.attemptToSendStoredRequests()).toBe("'init' must be called before 'attemptToSendStoredRequests'");
+    expect(errorSpy).toHaveBeenCalledWith("[CountlyReactNative] changeServerUrl, 'init' must be called before 'changeServerUrl'");
+
+    await Countly.initWithConfig(config);
+
+    expect(Countly.changeServerUrl('')).toBe('serverUrl should not be null, undefined or empty');
+    expect(Countly.changeServerUrl(undefined)).toBe('serverUrl should not be null, undefined or empty');
+    expect(Countly.changeServerUrl(42)).toBe("skipping value for 'serverUrl', due to unsupported data type 'number', its data type should be 'string'");
+    expect(Countly.changeAppKey(null)).toBe('appKey should not be null, undefined or empty');
+    expect(Countly.changeAppKey({ key: 'app-key-2' })).toBe("skipping value for 'appKey', due to unsupported data type 'object', its data type should be 'string'");
+    expect(warnSpy).toHaveBeenCalledWith('[CountlyReactNative] changeServerUrl, serverUrl should not be null, undefined or empty');
+    expect(warnSpy).toHaveBeenCalledWith('[CountlyReactNative] changeAppKey, appKey should not be null, undefined or empty');
+    expect(nativeModule.changeServerUrl).not.toHaveBeenCalled();
+    expect(nativeModule.changeAppKey).not.toHaveBeenCalled();
+    expect(nativeModule.flushQueues).not.toHaveBeenCalled();
+    expect(nativeModule.attemptToSendStoredRequests).not.toHaveBeenCalled();
+
+    expect(Countly.changeServerUrl('https://other.count.ly///')).toBeUndefined();
+    expect(Countly.changeServerUrl('ftp://other.count.ly')).toBeUndefined();
+    expect(Countly.changeAppKey('YOUR_APP_KEY')).toBeUndefined();
+    expect(Countly.changeAppKey('app-key-2')).toBeUndefined();
+    expect(Countly.flushQueues()).toBeUndefined();
+    expect(Countly.attemptToSendStoredRequests()).toBeUndefined();
+
+    expect(nativeModule.changeServerUrl.mock.calls).toEqual([[['https://other.count.ly///']], [['ftp://other.count.ly']]]);
+    expect(nativeModule.changeAppKey.mock.calls).toEqual([[['YOUR_APP_KEY']], [['app-key-2']]]);
+    expect(nativeModule.flushQueues).toHaveBeenCalledWith();
+    expect(nativeModule.attemptToSendStoredRequests).toHaveBeenCalledWith();
+    expect(infoSpy).toHaveBeenCalledWith('[CountlyReactNative] changeAppKey, Changing the app key to: [app-key-2]');
+
+    [warnSpy, errorSpy, infoSpy, debugSpy].forEach((spy) => spy.mockRestore());
 });
 
 test('metrics, crash, and custom metric helpers normalize payloads', async () => {
@@ -1165,4 +1344,28 @@ test('test helpers do nothing in release builds', async () => {
     expect(nativeModule.getEventQueue).not.toHaveBeenCalled();
     expect(nativeModule.halt).not.toHaveBeenCalled();
     expect(CountlyState.isInitialized).toBe(true);
+});
+
+test('initWithConfig passes the JavaScript and the native log lines to the log listener', async () => {
+    const { Countly, CountlyConfig, nativeModule, listeners, emit } = loadCountlyBridge();
+    const lines = [];
+    const config = new CountlyConfig('https://server.count.ly', 'app-key').setLogListener((message, level) => lines.push([message, level]));
+
+    await Countly.initWithConfig(config);
+
+    expect(getNativeInitPayload(nativeModule).logListener).toBe(true);
+    expect(listeners.map((listener) => listener.eventName)).toContain('logListenerCallback');
+    expect(lines).toContainEqual(['[CountlyReactNative] initWithConfig, Initializing Countly', 'debug']);
+
+    emit('logListenerCallback', { message: '[ModuleEvents] recordEventInternal, key:[[CLY]_view]', level: 'info' });
+    expect(lines[lines.length - 1]).toEqual(['[ModuleEvents] recordEventInternal, key:[[CLY]_view]', 'info']);
+});
+
+test('setLogListener ignores a value that is not a function', async () => {
+    const { Countly, CountlyConfig, nativeModule, listeners } = loadCountlyBridge();
+
+    await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key').setLogListener('not a function'));
+
+    expect(getNativeInitPayload(nativeModule)).not.toHaveProperty('logListener');
+    expect(listeners.map((listener) => listener.eventName)).not.toContain('logListenerCallback');
 });

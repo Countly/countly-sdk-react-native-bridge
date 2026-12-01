@@ -54,6 +54,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -103,7 +104,7 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
 
     public static final String NAME = "CountlyReactNative";
     public static final String TAG = "CountlyRNPlugin";
-    private String COUNTLY_RN_SDK_VERSION_STRING = "26.1.0";
+    private String COUNTLY_RN_SDK_VERSION_STRING = "26.8.0";
     private String COUNTLY_RN_SDK_NAME = "js-rnbnp-android";
 
     private static CountlyConfig config = new CountlyConfig();
@@ -126,6 +127,8 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
     private static String ratingWidgetCallbackName = "ratingWidgetCallback";
     private static String pushNotificationCallbackName = "pushNotificationCallback";
     private static String pushNotificationOpenedCallbackName = "pushNotificationOpenedCallback";
+    private static String logListenerCallbackName = "logListenerCallback";
+    private static String remoteConfigGlobalCallbackName = "remoteConfigGlobalCallback";
     private static final String POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS";
     private static final int POST_NOTIFICATIONS_API_LEVEL = 33;
     private static final int POST_NOTIFICATIONS_REQUEST_CODE = 1853;
@@ -486,8 +489,10 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
         }
         createNotificationChannel(application, soundPath);
         SharedPreferences preferences = application.getSharedPreferences(PUSH_SETTINGS_PREFERENCES, Context.MODE_PRIVATE);
-        CountlyPush.useAdditionalIntentRedirectionChecks = preferences.getBoolean(PUSH_SETTINGS_REDIRECTION_CHECKS, true);
         CountlyConfigPush configPush = new CountlyConfigPush(application);
+        if (preferences.getBoolean(PUSH_SETTINGS_REDIRECTION_CHECKS, true)) {
+            configPush.enableAdditionalIntentRedirectionChecks();
+        }
         List<String> classNames = readStoredList(preferences, PUSH_SETTINGS_ALLOWED_CLASS_NAMES);
         List<String> packageNames = readStoredList(preferences, PUSH_SETTINGS_ALLOWED_PACKAGE_NAMES);
         if (!classNames.isEmpty()) {
@@ -626,12 +631,31 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                 config.setDeviceId(providedDeviceId);
             }
         });
-        config.enrollABOnRCDownload();
+        applyConfigStep("clearStoredDeviceID", () -> {
+            if (_config.optBoolean("clearStoredDeviceID", false)) {
+                config.enableClearStoredDeviceId();
+            }
+        });
+        config.setHttpPostForced(true);
         applyConfigStep("loggingEnabled", () -> {
             if (_config.has("loggingEnabled")) {
                 boolean isEnabled = _config.getBoolean("loggingEnabled");
                 loggingEnabled = isEnabled;
                 config.setLoggingEnabled(isEnabled);
+            }
+        });
+        applyConfigStep("logListener", () -> {
+            if (_config.has("logListener")) {
+                config.setLogListener((logMessage, logLevel) -> {
+                    try {
+                        WritableMap data = Arguments.createMap();
+                        data.putString("message", logMessage);
+                        data.putString("level", logLevel.name().toLowerCase(Locale.ROOT));
+                        _reactContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit(logListenerCallbackName, data);
+                    } catch (Exception ignored) {
+                        // no running React instance to pass the line to, and a throwing listener would keep the line from log gathering
+                    }
+                });
             }
         });
         applyConfigStep("shouldRequireConsent", () -> {
@@ -649,6 +673,9 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             if (_config.has("consents")) {
                 List<String> consents = optionalStringList(_config, "consents");
                 config.setConsentEnabled(consents.toArray(new String[0]));
+            }
+            if (_config.optBoolean("enableAllConsents", false)) {
+                config.giveAllConsents();
             }
         });
         applyConfigStep("starRatingTexts", () -> {
@@ -717,6 +744,9 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                     config.setWebviewDisplayOption(WebViewDisplayOption.IMMERSIVE);
                 }
             }
+            if (_config.has("disableAutoContentTriggers") && _config.getBoolean("disableAutoContentTriggers")) {
+                config.content.disableAutoContentTriggers();
+            }
         });
         applyConfigStep("sdkInternalLimits", () -> {
             if (_config.has("maxKeyLength")) {
@@ -737,11 +767,20 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             if (_config.has("maxStackTraceLineLength")) {
                 config.sdkInternalLimits.setMaxStackTraceLineLength(_config.getInt("maxStackTraceLineLength"));
             }
+            if (_config.has("maxValueSizePicture")) {
+                config.sdkInternalLimits.setMaxValueSizePicture(_config.getInt("maxValueSizePicture"));
+            }
         });
         applyConfigStep("crashReporting", () -> {
             if (_config.has("crashReporting")) {
                 config.crashes.enableCrashReporting();
                 config.crashes.setGlobalCrashFilterCallback(CountlyReactNativeImpl::isEchoOfRecordedJSFatal);
+            }
+        });
+        applyConfigStep("customCrashSegmentation", () -> {
+            JSONObject crashSegmentation = _config.optJSONObject("customCrashSegmentation");
+            if (crashSegmentation != null && crashSegmentation.length() > 0) {
+                config.crashes.setCustomCrashSegmentation(toMapObject(crashSegmentation));
             }
         });
         applyConfigStep("pushNotification", () -> {
@@ -780,6 +819,9 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             String ipAddress = optionalString(_config, "locationIpAddress");
             if (city != null || countryCode != null || gpsCoordinates != null || ipAddress != null) {
                 config.setLocation(countryCode, city, gpsCoordinates, ipAddress);
+            }
+            if (_config.optBoolean("disableLocation", false)) {
+                config.setDisableLocation();
             }
         });
         applyConfigStep("directAttribution", () -> {
@@ -844,6 +886,53 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                 config.enableManualSessionControlHybridMode();
             }
         });
+        applyConfigStep("sessionUpdateTimerDelay", () -> {
+            if (_config.has("sessionUpdateTimerDelay")) {
+                config.setUpdateSessionTimerDelay(_config.getInt("sessionUpdateTimerDelay"));
+            }
+        });
+        applyConfigStep("queues", () -> {
+            if (_config.has("eventQueueSizeThreshold")) {
+                config.setEventQueueSizeToSend(_config.getInt("eventQueueSizeThreshold"));
+            }
+            if (_config.has("maxRequestQueueSize")) {
+                config.setMaxRequestQueueSize(_config.getInt("maxRequestQueueSize"));
+            }
+            if (_config.has("requestDropAgeHours")) {
+                config.setRequestDropAgeHours(_config.getInt("requestDropAgeHours"));
+            }
+        });
+        applyConfigStep("metricOverride", () -> {
+            JSONObject metricOverride = _config.optJSONObject("metricOverride");
+            if (metricOverride != null && metricOverride.length() > 0) {
+                config.setMetricOverride(toMapString(metricOverride));
+            }
+        });
+        applyConfigStep("trackOrientationChanges", () -> {
+            if (_config.has("trackOrientationChanges")) {
+                config.setTrackOrientationChanges(_config.getBoolean("trackOrientationChanges"));
+            }
+        });
+        applyConfigStep("userProperties", () -> {
+            JSONObject userProperties = _config.optJSONObject("userProperties");
+            if (userProperties != null && userProperties.length() > 0) {
+                config.setUserProperties(withWholeNumbersAsIntegers(toMapObject(userProperties)));
+            }
+        });
+        applyConfigStep("remoteConfig", () -> {
+            if (_config.optBoolean("enableRemoteConfigAutomaticTriggers", false)) {
+                config.enableRemoteConfigAutomaticTriggers();
+            }
+            if (_config.optBoolean("enableRemoteConfigValueCaching", false)) {
+                config.enableRemoteConfigValueCaching();
+            }
+            if (_config.optBoolean("enrollABOnRCDownload", false)) {
+                config.enrollABOnRCDownload();
+            }
+            if (_config.optBoolean("remoteConfigGlobalCallback", false)) {
+                config.RemoteConfigRegisterGlobalCallback(this::emitRemoteConfigDownloadResult);
+            }
+        });
         applyConfigStep("customNetworkRequestHeaders", () -> {
             if (_config.has("customNetworkRequestHeaders")) {
                 JSONObject customHeaderValues = _config.getJSONObject("customNetworkRequestHeaders");
@@ -858,6 +947,12 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             }
             if (_config.has("disableBackoffMechanism") && _config.getBoolean("disableBackoffMechanism")) {
                 config.disableBackoffMechanism();
+            }
+            if (_config.has("enableRequestCompression") && _config.getBoolean("enableRequestCompression")) {
+                config.enableRequestCompression();
+            }
+            if (_config.has("disableHealthCheck") && _config.getBoolean("disableHealthCheck")) {
+                config.disableHealthCheck();
             }
             if (_config.has("disableGradualRequestCleaner") && _config.getBoolean("disableGradualRequestCleaner")) {
                 config.disableGradualRequestCleaner();
@@ -1227,16 +1322,6 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             } else {
                 Countly.sharedInstance().deviceId().changeWithoutMerge(newDeviceID);
             }
-        }
-    }
-
-    
-    public void setHttpPostForced(ReadableArray args) {
-        int isEnabled = Integer.parseInt(args.getString(0));
-        if (isEnabled == 1) {
-            config.setHttpPostForced(true);
-        } else {
-            config.setHttpPostForced(false);
         }
     }
 
@@ -2033,6 +2118,48 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
         };
     }
 
+    /**
+     * Passes a remote config download result to the global callbacks of the JS layer, as JSON text.
+     *
+     * @param downloadResult outcome of the download
+     * @param error error message, null when there is none
+     * @param fullValueUpdate true when all values were downloaded, false for a download of some keys
+     * @param downloadedValues values the download returned
+     */
+    private void emitRemoteConfigDownloadResult(RequestResult downloadResult, String error, boolean fullValueUpdate, Map<String, RCData> downloadedValues) {
+        try {
+            JSONObject values = new JSONObject();
+            if (downloadedValues != null) {
+                for (Map.Entry<String, RCData> entry : downloadedValues.entrySet()) {
+                    RCData data = entry.getValue();
+                    if (data == null) {
+                        continue;
+                    }
+                    JSONObject value = new JSONObject();
+                    value.put("value", data.value == null ? JSONObject.NULL : data.value);
+                    value.put("isCurrentUsersData", data.isCurrentUsersData);
+                    values.put(entry.getKey(), value);
+                }
+            }
+
+            String requestResult = "ERROR";
+            if (downloadResult == RequestResult.Success) {
+                requestResult = "SUCCESS";
+            } else if (downloadResult == RequestResult.NetworkIssue) {
+                requestResult = "NETWORK_ISSUE";
+            }
+
+            JSONObject result = new JSONObject();
+            result.put("requestResult", requestResult);
+            result.put("error", error == null ? JSONObject.NULL : error);
+            result.put("fullValueUpdate", fullValueUpdate);
+            result.put("downloadedValues", values);
+            _reactContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit(remoteConfigGlobalCallbackName, result.toString());
+        } catch (Exception exception) {
+            log("remoteConfigGlobalCallback, could not pass the download result to JS", exception, LogLevel.ERROR);
+        }
+    }
+
     public void remoteConfigUpdate(ReadableArray args, final Callback myCallback) {
         Countly.sharedInstance().remoteConfig().downloadAllKeys(remoteConfigDownloadCallback("Remote Config is updated and ready to use!", myCallback));
     }
@@ -2306,7 +2433,7 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
         String widgetId = args.getString(0);
         String type = args.getString(1);
         String name = args.getString(2);
-        String closeButtonText = getOptionalStringArg(args, 3);
+        // args[3] is the close button text, which the Android SDK no longer uses
         String widgetVersion = args.size() > 4 && !args.isNull(4) ? args.getString(4) : null;
 
         CountlyFeedbackWidget presentableFeedback = getFeedbackWidget(widgetId);
@@ -2331,8 +2458,7 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             }
         }
         CountlyFeedbackWidget feedbackWidgetToPresent = presentableFeedback;
-        String closeButtonTextToUse = closeButtonText.isEmpty() ? null : closeButtonText;
-        activity.runOnUiThread(() -> Countly.sharedInstance().feedback().presentFeedbackWidget(feedbackWidgetToPresent, activity, closeButtonTextToUse, new FeedbackCallback() {
+        activity.runOnUiThread(() -> Countly.sharedInstance().feedback().presentFeedbackWidget(feedbackWidgetToPresent, activity, new FeedbackCallback() {
             @Override
             public void onFinished(String error) {
                 if (error != null) {
@@ -2359,6 +2485,40 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
     
     public void removeDifferentAppKeysFromQueue() {
         Countly.sharedInstance().requestQueue().eraseWrongAppKeyRequests();
+    }
+
+    /**
+     * Sends the requests to another server from now on. The Android SDK validates the URL.
+     *
+     * @param args the new server URL at index 0
+     */
+    public void changeServerUrl(ReadableArray args) {
+        String serverUrl = args.getString(0);
+        Countly.sharedInstance().requestQueue().changeServerUrl(serverUrl);
+    }
+
+    /**
+     * Reports to another app from now on. The Android SDK validates the key and closes what belongs to the old app first.
+     *
+     * @param args the app key of the new app at index 0
+     */
+    public void changeAppKey(ReadableArray args) {
+        String appKey = args.getString(0);
+        Countly.sharedInstance().requestQueue().changeAppKey(appKey);
+    }
+
+    /**
+     * Deletes the stored requests and the recorded events that are not in a request yet.
+     */
+    public void flushQueues() {
+        Countly.sharedInstance().requestQueue().flushQueues();
+    }
+
+    /**
+     * Packs the recorded events into a request and starts sending the stored requests now.
+     */
+    public void attemptToSendStoredRequests() {
+        Countly.sharedInstance().requestQueue().attemptToSendStoredRequests();
     }
 
     
