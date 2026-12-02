@@ -16,8 +16,14 @@ jobs:
         run: echo "$GITHUB_CONTEXT"
       - name: Send custom JSON data to Slack workflow
         id: slack
-        uses: slackapi/slack-github-action@007b2c3c751a190b6f0f040e47ed024deaa72844 # v1.23.0
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
+          webhook: ${{ secrets.SLACK_RELEASE }}
+          webhook-type: webhook-trigger
+          # errors, retries and payload-delimiter keep the behaviour of v1: the step fails on an error, posts once and sends every value as text
+          errors: true
+          retries: 0
+          payload-delimiter: "."
           # This data can be any valid JSON from a previous step in the GitHub Action
           payload: |
             {
@@ -27,8 +33,6 @@ jobs:
               "body": ${{ toJSON(github.event.release.body) }},
               "html_url": "${{ github.event.release.html_url }}"
             }
-        env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_RELEASE }}
       - name: Send custom JSON data to Discord
         uses: sarisia/actions-status-discord@74e2ad0c4e57ca8b9ba6aee75d5a7841497bbb87 # v1.16.1
         with:
