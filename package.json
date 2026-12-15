@@ -62,7 +62,7 @@
         "@types/react": "19.3.3",
         "@types/react-native": "0.72.6",
         "@typescript-eslint/eslint-plugin": "6.21.0",
-        "@typescript-eslint/parser": "6.21.0",
+        "@typescript-eslint/parser": "8.75.0",
         "babel-jest": "^29.7.0",
         "bufferutil": "4.0.8",
         "encoding": "0.1.13",
