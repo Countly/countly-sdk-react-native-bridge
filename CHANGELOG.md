@@ -1,5 +1,5 @@
 ## XX.XX.XX
-* Mitigated an issue where `Countly.isInitialized` logged "SDK should be started first!" in iOS when it was called before init.
+* Mitigated an issue where `Countly.isInitialized`, `Countly.recordDirectAttribution`, `Countly.recordIndirectAttribution` and a tap on a push notification logged "SDK should be started first!" in iOS before init.
 
 ## 26.8.0
 * ! Major breaking change ! Removed these deprecated functions. The remote config replacements return a promise, and `getValue` returns `null` for a missing key:
