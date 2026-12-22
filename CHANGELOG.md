@@ -1,3 +1,6 @@
+## 26.8.1
+* Mitigated an issue where `Countly.isInitialized` logged "SDK should be started first!" in iOS when it was called before init.
+
 ## 26.8.0
 * ! Major breaking change ! Removed these deprecated functions. The remote config replacements return a promise, and `getValue` returns `null` for a missing key:
   * `Countly.recordView`, use `Countly.views.startAutoStoppedView`

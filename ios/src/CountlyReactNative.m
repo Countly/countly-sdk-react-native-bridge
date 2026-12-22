@@ -1976,7 +1976,7 @@ RCT_REMAP_METHOD(isLoggingEnabled, isLoggingEnabledWithResolver : (RCTPromiseRes
 
 RCT_REMAP_METHOD(isInitialized, isInitializedWithResolver : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      id result = [NSNumber numberWithBool:CountlyCommon.sharedInstance.hasStarted];
+      id result = [NSNumber numberWithBool:CountlyCommon.sharedInstance.hasStarted_];
       resolve(result);
     });
 }
