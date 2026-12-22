@@ -1,7 +1,12 @@
 const fs = require('fs');
 const path = require('path');
 
-const IOS_BRIDGE_FILES = ['CountlyReactNative.m', 'CountlyRNPushNotifications.m'];
+const { PUSH_NOTIFICATIONS_AVAILABLE } = require('../CountlyFlavor.js');
+
+const IOS_BRIDGE_FILES = ['CountlyReactNative.m'];
+if (PUSH_NOTIFICATIONS_AVAILABLE) {
+    IOS_BRIDGE_FILES.push('CountlyRNPushNotifications.m');
+}
 
 describe('iOS bridge', () => {
     // The iOS SDK logs "SDK should be started first!" each time hasStarted answers no. The bridge asks before init on
