@@ -556,9 +556,7 @@ class CountlyConfig {
      * Method to give consent for specific features before init
      * A single feature name is accepted as well, and entries that are not feature names are dropped.
      *
-     * @param {String[] | String} consents consents e.g ['location', 'sessions',
-     * 'attribution', 'push', 'events', 'views', 'crashes', 'users',
-     * 'star-rating', 'apm', 'feedback', 'remote-config', 'content', 'metrics']
+     * @param {String[] | String} consents feature names, from Countly.CountlyFeatureNames
      */
     giveConsent(consents) {
         const features = Validate.normalizeFeatureNames(consents);

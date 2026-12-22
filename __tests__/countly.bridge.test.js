@@ -1310,6 +1310,68 @@ test('giveConsent and removeConsent refuse a missing list and drop entries that 
     expect(nativeModule.removeConsent).toHaveBeenCalledWith(['views']);
 });
 
+test('CountlyFeatureNames holds the consent feature names', () => {
+    const { Countly } = loadCountlyBridge();
+
+    expect(Countly.CountlyFeatureNames).toEqual({
+        sessions: 'sessions',
+        events: 'events',
+        views: 'views',
+        location: 'location',
+        crashes: 'crashes',
+        attribution: 'attribution',
+        users: 'users',
+        push: 'push',
+        starRating: 'star-rating',
+        apm: 'apm',
+        feedback: 'feedback',
+        remoteConfig: 'remote-config',
+        content: 'content',
+        metrics: 'metrics',
+    });
+});
+
+test('CountlyFeatureNames has a constant for every feature the native SDKs accept', () => {
+    const { Countly } = loadCountlyBridge();
+    const fs = require('fs');
+    const path = require('path');
+    const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+    const androidList = read('android/src/main/java/ly/count/android/sdk/react/CountlyReactNativeImpl.java').match(/validConsentFeatureNames = [^;]*;/)[0];
+    const androidNames = [...androidList.matchAll(/CountlyFeatureNames\.(\w+)/g)].map((match) => match[1]);
+    const iosValues = [...read('ios/src/CountlyConsentManager.m').matchAll(/CLYConsent const \w+\s*= @"([^"]+)"/g)].map((match) => match[1]);
+
+    expect(iosValues.length).toBeGreaterThan(0);
+    expect(Object.keys(Countly.CountlyFeatureNames).sort()).toEqual([...androidNames].sort());
+    expect(Object.values(Countly.CountlyFeatureNames)).toEqual(expect.arrayContaining(iosValues));
+});
+
+test('CountlyFeatureNames cannot be changed by the app', () => {
+    const { Countly } = loadCountlyBridge();
+
+    expect(Reflect.set(Countly.CountlyFeatureNames, 'events', 'clicks')).toBe(false);
+    expect(Reflect.set(Countly.CountlyFeatureNames, 'forms', 'forms')).toBe(false);
+    expect(Reflect.deleteProperty(Countly.CountlyFeatureNames, 'push')).toBe(false);
+    expect(Countly.CountlyFeatureNames.events).toBe('events');
+    expect(Countly.CountlyFeatureNames.push).toBe('push');
+    expect(Countly.CountlyFeatureNames).not.toHaveProperty('forms');
+});
+
+test('giveConsent, removeConsent and CountlyConfig.giveConsent pass every CountlyFeatureNames value to the native SDK', async () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge({ platform: 'android' });
+    const allNames = Object.values(Countly.CountlyFeatureNames);
+
+    await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key').setRequiresConsent(true).giveConsent(allNames));
+    expect(getNativeInitPayload(nativeModule).consents).toEqual(allNames);
+
+    expect(Countly.giveConsent([Countly.CountlyFeatureNames.sessions, Countly.CountlyFeatureNames.remoteConfig])).toBeUndefined();
+    expect(Countly.removeConsent(Countly.CountlyFeatureNames.starRating)).toBeUndefined();
+    expect(Countly.giveConsent(allNames)).toBeUndefined();
+
+    expect(nativeModule.giveConsent.mock.calls).toEqual([[['sessions', 'remote-config']], [allNames]]);
+    expect(nativeModule.removeConsent.mock.calls).toEqual([[['star-rating']]]);
+});
+
 test('runtime attribution sends campaign data as JSON text and refuses indirect attribution that is not an object', async () => {
     const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
     await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key'));

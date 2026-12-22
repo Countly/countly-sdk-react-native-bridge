@@ -249,6 +249,28 @@ Countly.webViewDisplayOption = { IMMERSIVE: "IMMERSIVE", SAFE_AREA: "SAFE_AREA" 
 Countly.TemporaryDeviceIDString = Utils.TEMPORARY_DEVICE_ID;
 
 /**
+ * The names of the features that consent can be given for or removed from, to pass to giveConsent, removeConsent and
+ * CountlyConfig.giveConsent instead of typing them.
+ * On iOS, starRating has no effect: the star rating dialog there needs the feedback consent.
+ */
+Countly.CountlyFeatureNames = Object.freeze({
+    sessions: "sessions",
+    events: "events",
+    views: "views",
+    location: "location",
+    crashes: "crashes",
+    attribution: "attribution",
+    users: "users",
+    push: "push",
+    starRating: "star-rating",
+    apm: "apm",
+    feedback: "feedback",
+    remoteConfig: "remote-config",
+    content: "content",
+    metrics: "metrics",
+});
+
+/**
  * Initialize Countly
  *
  * @function Countly.initWithConfig should be used to initialize countly with config
@@ -1432,7 +1454,7 @@ Countly.userDataBulk.pullValue = async function (keyName, keyValue) {
  * Give consent for some features
  * Should be called after Countly init
  *
- * @param {string[] | string} args list of consents
+ * @param {string[] | string} args feature names, from Countly.CountlyFeatureNames
  * @return {string | void} error message or void
  */
 Countly.giveConsent = function (args) {
@@ -1456,7 +1478,7 @@ Countly.giveConsent = function (args) {
  * Remove consent for some features
  * Should be called after Countly init
  *
- * @param {string[] | string} args list of consents
+ * @param {string[] | string} args feature names, from Countly.CountlyFeatureNames
  * @return {string | void} error message or void
  */
 Countly.removeConsent = function (args) {

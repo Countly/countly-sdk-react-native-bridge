@@ -4,7 +4,9 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import Countly from "countly-sdk-react-native-bridge";
 import CountlyButton from "./CountlyButton";
 
-const consentFeatures = ["sessions", "events", "views", "location", "crashes", "attribution", "users", "push", "star-rating", "apm", "feedback", "remote-config"];
+const consentFeatures = Object.values(Countly.CountlyFeatureNames);
+const { events, views, feedback, remoteConfig } = Countly.CountlyFeatureNames;
+const multipleFeatures = [events, views, feedback, remoteConfig];
 
 const formatConsentLabel = (name: string) => {
     if (name === "apm") {
@@ -23,11 +25,11 @@ const removeConsent = (name: string) => {
 };
 
 const giveMultipleConsent = () => {
-    Countly.giveConsent(["events", "views", "feedback", "remote-config", "invalidFeatureName"]);
+    Countly.giveConsent([...multipleFeatures, "invalidFeatureName"]);
 };
 
 const removeMultipleConsent = () => {
-    Countly.removeConsent(["events", "views", "feedback", "remote-config"]);
+    Countly.removeConsent(multipleFeatures);
 };
 
 const giveAllConsent = () => {

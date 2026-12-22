@@ -1,3 +1,6 @@
+## XX.XX.XX
+* Added `Countly.CountlyFeatureNames`, the consent feature names as constants to pass to `giveConsent`, `removeConsent` and `CountlyConfig.giveConsent`.
+
 ## 26.8.0
 * ! Major breaking change ! Removed these deprecated functions. The remote config replacements return a promise, and `getValue` returns `null` for a missing key:
   * `Countly.recordView`, use `Countly.views.startAutoStoppedView`
