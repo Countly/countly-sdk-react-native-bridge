@@ -1,4 +1,4 @@
-## 26.8.1
+## XX.XX.XX
 * Mitigated an issue where `Countly.isInitialized` logged "SDK should be started first!" in iOS when it was called before init.
 
 ## 26.8.0
