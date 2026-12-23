@@ -1345,7 +1345,7 @@ test('CountlyFeatureNames holds the consent feature names', () => {
     });
 });
 
-test('CountlyFeatureNames has a constant for every feature the native SDKs accept', () => {
+test('CountlyFeatureNames has a constant for every name the Android bridge accepts and every iOS SDK consent', () => {
     const { Countly } = loadCountlyBridge();
     const fs = require('fs');
     const path = require('path');

@@ -28,7 +28,7 @@ const countlyConfig = createCountlyConfig();
 // .enableCrashReporting() // Enable crash reporting to report unhandled crashes to Countly
 // .setCustomCrashSegmentation({ build: 'beta', store: 'demo' }) // Added to every recorded crash
 // .setRequiresConsent(true) // Set that consent should be required for features to work.
-// .giveConsent(['location', 'sessions', 'attribution', 'push', 'events', 'views', 'crashes', 'users', 'push', 'star-rating', 'apm', 'feedback', 'remote-config']) // give consent for specific features before init.
+// .giveConsent([Countly.CountlyFeatureNames.sessions, Countly.CountlyFeatureNames.events, Countly.CountlyFeatureNames.views, Countly.CountlyFeatureNames.crashes]) // give consent for specific features before init.
 // .giveAllConsents() // Give consent for every feature before init
 // .setLocation('TR', 'Istanbul', '41.0082,28.9784', '10.2.33.12') // Set user initial location.
 // .disableLocation() // Start with location tracking off
