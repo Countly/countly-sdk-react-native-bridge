@@ -316,7 +316,7 @@ Countly.initWithConfig = async function (countlyConfig) {
         return;
     }
     L.d("initWithConfig, Initializing Countly");
-    warnAboutUnknownFeatures("init", countlyConfig.consents || []);
+    warnAboutUnknownFeatures("init", Validate.normalizeFeatureNames(countlyConfig.consents) || []);
     removeSubscription("globalContentCallbackSubscription");
     if (countlyConfig.content.contentCallback) {
         _state.globalContentCallbackSubscription = eventEmitter.addListener("globalContentCallback", (data) => {

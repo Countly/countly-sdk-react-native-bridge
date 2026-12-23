@@ -1344,6 +1344,20 @@ test('a name that is not a consent feature is reported to the log listener, also
     expect(nativeModule.giveConsent).toHaveBeenCalledWith(['clicks', 'events', 'scrolls']);
 });
 
+test.each([
+    ['a single name', 'crashes', ['crashes']],
+    ['an object', { crashes: true }, undefined],
+])('init starts when the consents field of the config holds %s', async (_description, consents, expected) => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge({ platform: 'android' });
+    const config = new CountlyConfig('https://server.count.ly', 'app-key').setRequiresConsent(true);
+    config.consents = consents;
+
+    await Countly.initWithConfig(config);
+
+    expect(nativeModule.init).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(nativeModule.init.mock.calls[0][0][0]).consents).toEqual(expected);
+});
+
 test('CountlyFeatureNames holds the consent feature names', () => {
     const { Countly } = loadCountlyBridge();
 
