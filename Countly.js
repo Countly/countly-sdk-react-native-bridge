@@ -13,6 +13,7 @@ import Sessions from "./Sessions.js";
 import DeviceId from "./DeviceId.js";
 import RemoteConfig from "./RemoteConfig.js";
 import Views from "./Views.js";
+import { PUSH_NOTIFICATIONS_AVAILABLE } from "./CountlyFlavor.js";
 import * as L from "./Logger.js";
 import * as Utils from "./Utils.js";
 import * as Validate from "./Validators.js";
@@ -262,7 +263,8 @@ Countly.CountlyFeatureNames = Object.freeze({
     crashes: "crashes",
     attribution: "attribution",
     users: "users",
-    push: "push",
+    // an SDK without push leaves its name out
+    ...(PUSH_NOTIFICATIONS_AVAILABLE ? { push: "push" } : {}),
     starRating: "star-rating",
     apm: "apm",
     feedback: "feedback",

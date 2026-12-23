@@ -1345,6 +1345,13 @@ test('CountlyFeatureNames holds the consent feature names', () => {
     });
 });
 
+test('CountlyFeatureNames has no push in the package without push notifications', () => {
+    const { Countly } = loadCountlyBridge({ pushAvailable: false });
+
+    expect(Countly.CountlyFeatureNames).not.toHaveProperty('push');
+    expect(Countly.CountlyFeatureNames.starRating).toBe('star-rating');
+});
+
 test('CountlyFeatureNames has a constant for every name the Android bridge accepts and every iOS SDK consent', () => {
     const { Countly } = loadCountlyBridge();
     const fs = require('fs');

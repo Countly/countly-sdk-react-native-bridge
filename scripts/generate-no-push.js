@@ -159,7 +159,7 @@ const FILE_CHANGES = {
         replace("* [Push Notifications](https://support.count.ly/hc/en-us/articles/4405405459225-Push-Notifications)\n", ""),
     ],
     "CHANGELOG.md": [noPushChangelog],
-    "Countly.d.ts": [replace(`"${PACKAGE_NAME}`, `"${NO_PUSH_PACKAGE_NAME}`, 3), ...PUSH_DECLARATIONS.map(deprecate)],
+    "Countly.d.ts": [replace(`"${PACKAGE_NAME}`, `"${NO_PUSH_PACKAGE_NAME}`, 3), replace('      const push: "push";\n', ""), ...PUSH_DECLARATIONS.map(deprecate)],
     "CountlyReactNative.podspec": [
         replace("    core.dependency 'React'\n", "    core.pod_target_xcconfig = { 'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) COUNTLY_EXCLUDE_PUSHNOTIFICATIONS=1' }\n    core.dependency 'React'\n"),
         replace(/\n\n {2}s\.subspec 'NotificationService' do \|ns\|\n(?: {4}[^\n]*\n)+ {2}end\n/g, "\n"),
