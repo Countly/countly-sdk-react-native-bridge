@@ -1,3 +1,4 @@
+import Countly from "countly-sdk-react-native-bridge";
 import CountlyConfig from "countly-sdk-react-native-bridge/CountlyConfig";
 
 const COUNTLY_SERVER_URL: string = "https://your.server.ly";
