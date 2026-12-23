@@ -1,7 +1,7 @@
 import Countly from "countly-sdk-react-native-bridge";
 import CountlyConfig from "countly-sdk-react-native-bridge/CountlyConfig";
 import { PUSH_NOTIFICATIONS_AVAILABLE } from "countly-sdk-react-native-bridge/CountlyFlavor";
-import { Platform } from "react-native";
+import { NativeModules, Platform } from "react-native";
 
 import { COUNTLY_APP_KEY, COUNTLY_SERVER_URL, createCountlyConfig } from "../Configuration";
 import {
@@ -1168,6 +1168,44 @@ function createStarRatingRemovalScenario() {
 }
 
 /**
+ * Scenario: the star rating consent can still be removed after a JavaScript reload.
+ */
+function createStarRatingConsentAfterReloadScenario() {
+    return {
+        id: "star-rating-consent-after-reload",
+        title: "Star Rating Consent After Reload",
+        description: "Requires consent, gives \"sessions\" at init and \"star-rating\" afterwards, then starts the native part again as a JavaScript reload does. Removing \"star-rating\" still takes it away, as feedback on iOS.",
+        async run() {
+            await haltBridgeForScenario();
+
+            // The iOS star rating dialog follows the feedback consent.
+            const starRatingState = Platform.OS === "ios" ? "feedback" : "star-rating";
+            const { sessions, starRating } = Countly.CountlyFeatureNames;
+            await Countly.initWithConfig(createOfflineQueueConfig().setRequiresConsent(true).giveConsent(sessions));
+            const initQueue = await getStableRequestQueue();
+            Countly.giveConsent(starRating);
+            const givenQueue = await waitForRequestGrowth(initQueue, 1);
+            const givenState = findLastConsentState(takeAppendedEntries(initQueue, givenQueue));
+
+            assertCondition(givenState !== null && givenState[starRatingState] === true, `Expected "${starRatingState}" to be given, received: ${JSON.stringify(givenState)}`);
+
+            // Countly.initWithConfig refuses a second start until a reload, so the native module is called directly.
+            await NativeModules.CountlyReactNative.init([JSON.stringify({ serverURL: OFFLINE_QUEUE_SERVER_URL, appKey: COUNTLY_APP_KEY, shouldRequireConsent: true, consents: [sessions] })]);
+            const reloadedQueue = await getStableRequestQueue();
+            Countly.removeConsent(starRating);
+            const removedState = findLastConsentState(takeAppendedEntries(reloadedQueue, await waitForRequestGrowth(reloadedQueue, 1)));
+
+            assertCondition(removedState !== null && removedState[starRatingState] === false, `Expected removing "star-rating" to send "${starRatingState}" as false, received: ${JSON.stringify(removedState)}`);
+
+            return {
+                summary: `"star-rating" took "${starRatingState}" away after the second start.`,
+                details: [`Consent after giving: ${JSON.stringify(givenState)}`, `Consent after removing: ${JSON.stringify(removedState)}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
  * Scenario: the star rating consent and a name that is not a feature, given before init.
  */
 function createStarRatingConsentScenario() {
@@ -1784,6 +1822,7 @@ const integrationScenarios = [
     createMetricsConsentScenario(),
     createStarRatingConsentScenario(),
     createStarRatingRemovalScenario(),
+    createStarRatingConsentAfterReloadScenario(),
     createPushTokenWithoutPermissionCallScenario(),
     createSessionUpdateTimerDelayScenario(),
     createSessionUpdateTimerDelayBelowOneSecondScenario(),

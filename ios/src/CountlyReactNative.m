@@ -475,6 +475,7 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
         config.secretSalt = tamperingProtectionSalt;
     }
 
+    BOOL followsStarRating = feedbackFollowsStarRating;
     id consents = json[@"consents"];
     if ([consents isKindOfClass:[NSString class]]) {
         consents = @[ consents ];
@@ -486,7 +487,7 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
                 [consentNames addObject:consent];
             }
         }
-        feedbackFollowsStarRating = [consentNames containsObject:kCountlyRNStarRatingConsent] && ![consentNames containsObject:CLYConsentFeedback];
+        followsStarRating = [consentNames containsObject:kCountlyRNStarRatingConsent] && ![consentNames containsObject:CLYConsentFeedback];
         if (consentNames.count > 0) {
             config.consents = [self iOSConsentsFrom:consentNames starRatingAsFeedback:YES];
         } else {
@@ -497,8 +498,12 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
         CountlyRNInternalLog(@"init, consents should be a feature name or a list of feature names, skipping them");
     }
     if ([json[@"enableAllConsents"] boolValue]) {
-        feedbackFollowsStarRating = NO;
+        followsStarRating = NO;
         config.enableAllConsents = YES;
+    }
+    // a running SDK refuses the start that follows, after a JavaScript reload for example, and keeps the consents it has
+    if (!CountlyCommon.sharedInstance.hasStarted_) {
+        feedbackFollowsStarRating = followsStarRating;
     }
 
     NSString *starRatingTextMessage = [self textOrNil:json[@"starRatingTextMessage"]];
