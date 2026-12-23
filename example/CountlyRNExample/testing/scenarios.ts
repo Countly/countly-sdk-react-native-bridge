@@ -1129,6 +1129,41 @@ function findLastConsentState(entries: string[]): Record<string, boolean> | null
 }
 
 /**
+ * Scenario: feedback given by its own name stays when the star rating consent is removed.
+ */
+function createStarRatingRemovalScenario() {
+    return {
+        id: "star-rating-removal-keeps-feedback",
+        title: "Star Rating Removal Keeps Feedback",
+        description: "Gives \"star-rating\", \"feedback\" and \"events\" after init, then removes \"star-rating\" and \"events\": the consent request still says that feedback is given. Removing \"feedback\" then takes it away.",
+        async run() {
+            await haltBridgeForScenario();
+
+            const { starRating, feedback, events } = Countly.CountlyFeatureNames;
+            await Countly.initWithConfig(createOfflineQueueConfig().setRequiresConsent(true));
+            const initQueue = await getStableRequestQueue();
+            Countly.giveConsent([starRating, feedback, events]);
+            const givenQueue = await waitForRequestGrowth(initQueue, 1);
+            Countly.removeConsent([starRating, events]);
+            const removedQueue = await waitForRequestGrowth(givenQueue, 1);
+            const removedState = findLastConsentState(takeAppendedEntries(givenQueue, removedQueue));
+
+            assertCondition(removedState !== null && removedState.events === false && removedState.feedback === true, `Expected only "events" and "star-rating" to be removed, received: ${JSON.stringify(removedState)}`);
+
+            Countly.removeConsent(feedback);
+            const lastState = findLastConsentState(takeAppendedEntries(removedQueue, await waitForRequestGrowth(removedQueue, 1)));
+
+            assertCondition(lastState !== null && lastState.feedback === false, `Expected removing "feedback" to send it as false, received: ${JSON.stringify(lastState)}`);
+
+            return {
+                summary: "\"feedback\" stayed given while \"star-rating\" was removed.",
+                details: [`Consent after removing star rating: ${JSON.stringify(removedState)}`, `Consent after removing feedback: ${JSON.stringify(lastState)}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
  * Scenario: the star rating consent and a name that is not a feature, given before init.
  */
 function createStarRatingConsentScenario() {
@@ -1744,6 +1779,7 @@ const integrationScenarios = [
     createJsCrashTitleScenario(),
     createMetricsConsentScenario(),
     createStarRatingConsentScenario(),
+    createStarRatingRemovalScenario(),
     createPushTokenWithoutPermissionCallScenario(),
     createSessionUpdateTimerDelayScenario(),
     createSessionUpdateTimerDelayBelowOneSecondScenario(),

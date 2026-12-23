@@ -60,6 +60,8 @@ NSString *const kCountlyReactNativeSDKName = @"js-rnb-ios";
 #endif
 
 static NSString *const kCountlyRNStarRatingConsent = @"star-rating";
+/** YES when the feedback consent was given only for "star-rating", so that removing "star-rating" takes it away again. */
+static BOOL feedbackFollowsStarRating = NO;
 static const NSTimeInterval kJSFatalEchoWindowSeconds = 5;
 static NSTimeInterval jsFatalCrashRecordedAt = 0;
 
@@ -371,22 +373,21 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
 }
 
 /**
- * Translates consent names from JS to the iOS SDK. iOS has no separate star rating consent: its star rating dialog
- * and rating widget follow the feedback consent, so "star-rating" gives or removes "feedback".
+ * Translates consent names from JS to the iOS SDK, which has no star rating consent: its star rating dialog and rating
+ * widget follow the feedback consent.
  *
  * @param consents feature names from JS
- * @return the names with "star-rating" replaced by "feedback", each name once
+ * @param starRatingAsFeedback YES to use "feedback" for "star-rating", NO to leave "star-rating" out
+ * @return the names for the iOS SDK
  */
-- (NSArray<CLYConsent> *)iOSConsentsFrom:(NSArray *)consents {
+- (NSArray<CLYConsent> *)iOSConsentsFrom:(NSArray *)consents starRatingAsFeedback:(BOOL)starRatingAsFeedback {
     if (![consents containsObject:kCountlyRNStarRatingConsent]) {
         return consents;
     }
-    NSMutableArray<CLYConsent> *translated = [NSMutableArray arrayWithCapacity:consents.count];
-    for (id consent in consents) {
-        id iOSConsent = [kCountlyRNStarRatingConsent isEqual:consent] ? CLYConsentFeedback : consent;
-        if (![translated containsObject:iOSConsent]) {
-            [translated addObject:iOSConsent];
-        }
+    NSMutableArray<CLYConsent> *translated = [consents mutableCopy];
+    [translated removeObject:kCountlyRNStarRatingConsent];
+    if (starRatingAsFeedback) {
+        [translated addObject:CLYConsentFeedback];
     }
     return translated;
 }
@@ -485,11 +486,13 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
                 [consentNames addObject:consent];
             }
         }
-        config.consents = [self iOSConsentsFrom:consentNames];
+        feedbackFollowsStarRating = [consentNames containsObject:kCountlyRNStarRatingConsent] && ![consentNames containsObject:CLYConsentFeedback];
+        config.consents = [self iOSConsentsFrom:consentNames starRatingAsFeedback:YES];
     } else if (consents != nil) {
         CountlyRNInternalLog(@"init, consents should be a feature name or a list of feature names, skipping them");
     }
     if ([json[@"enableAllConsents"] boolValue]) {
+        feedbackFollowsStarRating = NO;
         config.enableAllConsents = YES;
     }
 
@@ -1564,7 +1567,12 @@ RCT_EXPORT_METHOD(giveConsent : (NSArray *)arguments) {
           CountlyRNInternalLog(@"giveConsent, no feature names were provided");
           return;
       }
-      [Countly.sharedInstance giveConsentForFeatures:[self iOSConsentsFrom:arguments]];
+      if ([arguments containsObject:CLYConsentFeedback]) {
+          feedbackFollowsStarRating = NO;
+      } else if ([arguments containsObject:kCountlyRNStarRatingConsent] && !CountlyConsentManager.sharedInstance.consentForFeedback) {
+          feedbackFollowsStarRating = YES;
+      }
+      [Countly.sharedInstance giveConsentForFeatures:[self iOSConsentsFrom:arguments starRatingAsFeedback:YES]];
     });
 }
 
@@ -1574,12 +1582,18 @@ RCT_EXPORT_METHOD(removeConsent : (NSArray *)arguments) {
           CountlyRNInternalLog(@"removeConsent, no feature names were provided");
           return;
       }
-      [Countly.sharedInstance cancelConsentForFeatures:[self iOSConsentsFrom:arguments]];
+      NSArray<CLYConsent> *consents = [self iOSConsentsFrom:arguments starRatingAsFeedback:feedbackFollowsStarRating];
+      if (consents.count == 0 && arguments.count > 0) {
+          CountlyRNInternalLog(@"removeConsent, iOS has no star rating consent, and the feedback consent that was given by its own name stays");
+          return;
+      }
+      [Countly.sharedInstance cancelConsentForFeatures:consents];
     });
 }
 
 RCT_EXPORT_METHOD(giveAllConsent) {
     dispatch_async(dispatch_get_main_queue(), ^{
+      feedbackFollowsStarRating = NO;
       [Countly.sharedInstance giveAllConsents];
     });
 }
