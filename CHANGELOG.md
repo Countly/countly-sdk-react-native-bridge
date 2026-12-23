@@ -2,6 +2,7 @@
 * ! Minor breaking change ! In iOS, giving the "star-rating" consent now also gives the "feedback" consent, which the star rating dialog and the rating widget follow there. Removing "star-rating" takes "feedback" away again, unless the app gave "feedback" by its own name.
 * Added `Countly.CountlyFeatureNames`, the consent feature names as constants to pass to `giveConsent`, `removeConsent` and `CountlyConfig.giveConsent`.
 * Mitigated an issue where, in Android, a name that is not a consent feature given to `CountlyConfig.giveConsent` was sent to the server as a consent. It is now dropped with a warning.
+* Mitigated an issue where, in iOS, the consent state was not sent at init when consent is required and `CountlyConfig.giveConsent` got an empty list.
 
 ## 26.8.0
 * ! Major breaking change ! Removed these deprecated functions. The remote config replacements return a promise, and `getValue` returns `null` for a missing key:

@@ -1135,13 +1135,17 @@ function createStarRatingRemovalScenario() {
     return {
         id: "star-rating-removal-keeps-feedback",
         title: "Star Rating Removal Keeps Feedback",
-        description: "Gives \"star-rating\", \"feedback\" and \"events\" after init, then removes \"star-rating\" and \"events\": the consent request still says that feedback is given. Removing \"feedback\" then takes it away.",
+        description: "Requires consent and gives an empty list at init, which sends that nothing is given. Then gives \"star-rating\", \"feedback\" and \"events\", and removes \"star-rating\" and \"events\": the consent request still says that feedback is given. Removing \"feedback\" then takes it away.",
         async run() {
             await haltBridgeForScenario();
 
             const { starRating, feedback, events } = Countly.CountlyFeatureNames;
-            await Countly.initWithConfig(createOfflineQueueConfig().setRequiresConsent(true));
+            await Countly.initWithConfig(createOfflineQueueConfig().setRequiresConsent(true).giveConsent([]));
             const initQueue = await getStableRequestQueue();
+            const initState = findLastConsentState(initQueue);
+
+            assertCondition(initState !== null && initState.feedback === false, `Expected a consent request with nothing given at init, received: ${initQueue.join(" | ")}`);
+
             Countly.giveConsent([starRating, feedback, events]);
             const givenQueue = await waitForRequestGrowth(initQueue, 1);
             Countly.removeConsent([starRating, events]);
