@@ -59,6 +59,7 @@ NSString *const kCountlyReactNativeSDKName = @"js-rnbnp-ios";
 NSString *const kCountlyReactNativeSDKName = @"js-rnb-ios";
 #endif
 
+static NSString *const kCountlyRNStarRatingConsent = @"star-rating";
 static const NSTimeInterval kJSFatalEchoWindowSeconds = 5;
 static NSTimeInterval jsFatalCrashRecordedAt = 0;
 
@@ -370,6 +371,27 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
 }
 
 /**
+ * Translates consent names from JS to the iOS SDK. iOS has no separate star rating consent: its star rating dialog
+ * and rating widget follow the feedback consent, so "star-rating" gives or removes "feedback".
+ *
+ * @param consents feature names from JS
+ * @return the names with "star-rating" replaced by "feedback", each name once
+ */
+- (NSArray<CLYConsent> *)iOSConsentsFrom:(NSArray *)consents {
+    if (![consents containsObject:kCountlyRNStarRatingConsent]) {
+        return consents;
+    }
+    NSMutableArray<CLYConsent> *translated = [NSMutableArray arrayWithCapacity:consents.count];
+    for (id consent in consents) {
+        id iOSConsent = [kCountlyRNStarRatingConsent isEqual:consent] ? CLYConsentFeedback : consent;
+        if (![translated containsObject:iOSConsent]) {
+            [translated addObject:iOSConsent];
+        }
+    }
+    return translated;
+}
+
+/**
  * Converts direct attribution campaign data to the JSON text the iOS SDK expects.
  *
  * @param value campaign data as JSON text or as a dictionary
@@ -463,7 +485,7 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
                 [consentNames addObject:consent];
             }
         }
-        config.consents = consentNames;
+        config.consents = [self iOSConsentsFrom:consentNames];
     } else if (consents != nil) {
         CountlyRNInternalLog(@"init, consents should be a feature name or a list of feature names, skipping them");
     }
@@ -1542,7 +1564,7 @@ RCT_EXPORT_METHOD(giveConsent : (NSArray *)arguments) {
           CountlyRNInternalLog(@"giveConsent, no feature names were provided");
           return;
       }
-      [Countly.sharedInstance giveConsentForFeatures:arguments];
+      [Countly.sharedInstance giveConsentForFeatures:[self iOSConsentsFrom:arguments]];
     });
 }
 
@@ -1552,7 +1574,7 @@ RCT_EXPORT_METHOD(removeConsent : (NSArray *)arguments) {
           CountlyRNInternalLog(@"removeConsent, no feature names were provided");
           return;
       }
-      [Countly.sharedInstance cancelConsentForFeatures:arguments];
+      [Countly.sharedInstance cancelConsentForFeatures:[self iOSConsentsFrom:arguments]];
     });
 }
 

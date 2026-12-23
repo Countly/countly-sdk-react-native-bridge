@@ -1,4 +1,5 @@
 ## XX.XX.XX
+* ! Minor breaking change ! In iOS, giving or removing the "star-rating" consent now also gives or removes the "feedback" consent, which the star rating dialog and the rating widget follow there.
 * Added `Countly.CountlyFeatureNames`, the consent feature names as constants to pass to `giveConsent`, `removeConsent` and `CountlyConfig.giveConsent`.
 
 ## 26.8.0
