@@ -161,7 +161,10 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
         Countly.CountlyFeatureNames.feedback,
         Countly.CountlyFeatureNames.remoteConfig,
         Countly.CountlyFeatureNames.content,
-        Countly.CountlyFeatureNames.metrics
+        Countly.CountlyFeatureNames.metrics,
+        // only for "[CLY]_action" events that the app records itself, so CountlyFeatureNames in JS leaves these two out
+        Countly.CountlyFeatureNames.clicks,
+        Countly.CountlyFeatureNames.scrolls
     ));
 
     public CountlyReactNativeImpl(ReactApplicationContext reactContext) {

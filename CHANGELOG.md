@@ -1,7 +1,8 @@
 ## XX.XX.XX
 * ! Minor breaking change ! In iOS, giving the "star-rating" consent now also gives the "feedback" consent, which the star rating dialog and the rating widget follow there. Removing "star-rating" takes "feedback" away again, unless the app gave "feedback" by its own name or gave all consents.
 * Added `Countly.CountlyFeatureNames`, the consent feature names as constants to pass to `giveConsent`, `removeConsent` and `CountlyConfig.giveConsent`.
-* Mitigated an issue where, in Android, a name that is not a consent feature given to `CountlyConfig.giveConsent` was sent to the server as a consent. It is now dropped with a warning, also "clicks" and "scrolls", which are features of websites only.
+* Mitigated an issue where, in Android, a name that is not a consent feature given to `CountlyConfig.giveConsent` was sent to the server as a consent. It is now dropped with a warning.
+* Mitigated an issue where, in Android, `giveConsent` and `removeConsent` refused "clicks" and "scrolls", which `CountlyConfig.giveConsent` accepts.
 * Mitigated an issue where, in iOS, the consent state was not sent at init when consent is required and `CountlyConfig.giveConsent` got an empty list.
 
 ## 26.8.0

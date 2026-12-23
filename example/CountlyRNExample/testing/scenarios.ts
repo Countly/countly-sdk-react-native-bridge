@@ -1212,18 +1212,19 @@ function createStarRatingConsentScenario() {
     return {
         id: "star-rating-consent-before-init",
         title: "Star Rating Consent Before Init",
-        description: "Requires consent and gives \"star-rating\" and the wrong name \"event\" at init, then checks the consent request: \"event\" is left out and star rating is given, as feedback on iOS. Removing \"star-rating\" takes it away again.",
+        description: "Requires consent and gives \"star-rating\", \"clicks\" and the wrong name \"event\" at init, then checks the consent request: \"event\" is left out, \"clicks\" is given on Android only, and star rating is given, as feedback on iOS. Removing \"star-rating\" takes it away again.",
         async run() {
             await haltBridgeForScenario();
 
             // The iOS star rating dialog follows the feedback consent.
             const starRatingState = Platform.OS === "ios" ? "feedback" : "star-rating";
-            await Countly.initWithConfig(createOfflineQueueConfig().setRequiresConsent(true).giveConsent([Countly.CountlyFeatureNames.starRating, "event"]));
+            await Countly.initWithConfig(createOfflineQueueConfig().setRequiresConsent(true).giveConsent([Countly.CountlyFeatureNames.starRating, "clicks", "event"]));
             const initQueue = await getStableRequestQueue();
             const givenState = findLastConsentState(initQueue);
 
             assertCondition(givenState !== null, `Expected a consent request at init, received: ${initQueue.join(" | ")}`);
             assertCondition(givenState !== null && !("event" in givenState), `Expected "event" to be left out of the consent request, received: ${JSON.stringify(givenState)}`);
+            assertCondition(givenState !== null && (givenState.clicks === true) === (Platform.OS === "android"), `Expected "clicks" to be given on Android only, received: ${JSON.stringify(givenState)}`);
             assertCondition(givenState !== null && givenState[starRatingState] === true, `Expected "${starRatingState}" to be given, received: ${JSON.stringify(givenState)}`);
 
             Countly.removeConsent(Countly.CountlyFeatureNames.starRating);

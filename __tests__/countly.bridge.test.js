@@ -1386,7 +1386,7 @@ test('CountlyFeatureNames has no push in the package without push notifications'
     expect(Countly.CountlyFeatureNames.starRating).toBe('star-rating');
 });
 
-test('CountlyFeatureNames has a constant for every name the Android bridge accepts and every iOS SDK consent', () => {
+test('CountlyFeatureNames has a constant for every name the Android bridge accepts, except clicks and scrolls, and every iOS SDK consent', () => {
     const { Countly } = loadCountlyBridge();
     const fs = require('fs');
     const path = require('path');
@@ -1397,7 +1397,7 @@ test('CountlyFeatureNames has a constant for every name the Android bridge accep
     const iosValues = [...read('ios/src/CountlyConsentManager.m').matchAll(/CLYConsent const \w+\s*= @"([^"]+)"/g)].map((match) => match[1]);
 
     expect(iosValues.length).toBeGreaterThan(0);
-    expect(Object.keys(Countly.CountlyFeatureNames).sort()).toEqual([...androidNames].sort());
+    expect([...Object.keys(Countly.CountlyFeatureNames), 'clicks', 'scrolls'].sort()).toEqual([...androidNames].sort());
     expect(Object.values(Countly.CountlyFeatureNames)).toEqual(expect.arrayContaining(iosValues));
 });
 
