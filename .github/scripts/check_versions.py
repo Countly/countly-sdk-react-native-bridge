@@ -6,9 +6,9 @@
 #
 # The bridge version comes from package.json and must also be in package-lock.json (twice), CountlyReactNative.podspec,
 # the Android and the iOS bridge version strings, and the first CHANGELOG.md heading. That heading is "## <version>", or
-# "## <version>-np" in the no-push package, or "## XX.XX.XX" while the next release is not decided. With --release, as
-# the Release workflow runs it, the heading must be the release tag: "## <version>", or "## <version>-np" in the no-push
-# package.
+# "## XX.XX.XX" while the next release is not decided. Only in the no-push package it can end with "-np". With --release,
+# as the Release workflow runs it, the heading must be the release tag: "## <version>", or "## <version>-np" in the
+# no-push package.
 #
 # The Android SDK version comes from android/build.gradle, and the newest "underlying Android SDK version" line of
 # CHANGELOG.md must name it. The iOS SDK version comes from the copied iOS SDK (ios/src/CountlyCommon.m), and the two
@@ -74,13 +74,13 @@ def main():
            find(r'kCountlyReactNativeSDKVersion\s*=\s*@"([^"]+)"', IOS_BRIDGE, "bridge version"), version,
            "package.json")
     heading = find(r"^## (\S+)\s*$", "CHANGELOG.md", "first version heading")
+    suffix = "-np" if package["name"] == NO_PUSH_PACKAGE else ""
     if release:
-        tag = version + "-np" if package["name"] == NO_PUSH_PACKAGE else version
-        expect("CHANGELOG.md first heading (release tag)", "CHANGELOG.md", heading, tag, "package.json")
-    elif heading.removesuffix("-np") == UNRELEASED:
+        expect("CHANGELOG.md first heading (release tag)", "CHANGELOG.md", heading, version + suffix, "package.json")
+    elif heading.removesuffix(suffix) == UNRELEASED:
         print("  %-48s %-14s %s" % ("CHANGELOG.md first heading", heading, "not released yet"))
     else:
-        expect("CHANGELOG.md first heading", "CHANGELOG.md", heading.removesuffix("-np"), version, "package.json")
+        expect("CHANGELOG.md first heading", "CHANGELOG.md", heading.removesuffix(suffix), version, "package.json")
 
     android = find(r"""['"]ly\.count\.android:sdk:([^'"]+)['"]""", "android/build.gradle", "Android SDK dependency")
     print("Android SDK %s (android/build.gradle):" % android)
