@@ -1324,6 +1324,25 @@ test('giveConsent and removeConsent refuse a missing list and drop entries that 
     expect(nativeModule.removeConsent).toHaveBeenCalledWith(['views']);
 });
 
+test('a name that is not a consent feature is reported to the log listener, also while logging is off', async () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge({ platform: 'android' });
+    const warnings = [];
+    const config = new CountlyConfig('https://server.count.ly', 'app-key').setRequiresConsent(true).giveConsent(['event', 'views']);
+    config.setLogListener((message, level) => level === 'warning' && warnings.push(message));
+
+    await Countly.initWithConfig(config);
+    Countly.giveConsent(['clicks', 'events', 'scrolls']);
+    Countly.removeConsent('crash');
+    Countly.removeConsent(['events', 'views']);
+
+    expect(warnings).toEqual([
+        '[CountlyReactNative] init, these names are not consent features and have no effect: [event]',
+        '[CountlyReactNative] giveConsent, these names are not consent features and have no effect: [clicks,scrolls]',
+        '[CountlyReactNative] removeConsent, these names are not consent features and have no effect: [crash]',
+    ]);
+    expect(nativeModule.giveConsent).toHaveBeenCalledWith(['clicks', 'events', 'scrolls']);
+});
+
 test('CountlyFeatureNames holds the consent feature names', () => {
     const { Countly } = loadCountlyBridge();
 

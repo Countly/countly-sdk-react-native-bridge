@@ -274,6 +274,21 @@ Countly.CountlyFeatureNames = Object.freeze({
 });
 
 /**
+ * Warns about names that are not consent features, which the native SDKs ignore. Unlike the warning of the Android bridge,
+ * this one also reaches the log listener of the app.
+ *
+ * @param {string} caller name of the call, for the log line
+ * @param {string[]} features names from the app
+ */
+function warnAboutUnknownFeatures(caller, features) {
+    const known = Object.values(Countly.CountlyFeatureNames);
+    const unknown = features.filter((feature) => !known.includes(feature));
+    if (unknown.length > 0) {
+        L.w(`${caller}, these names are not consent features and have no effect: [${unknown}]`);
+    }
+}
+
+/**
  * Initialize Countly
  *
  * @function Countly.initWithConfig should be used to initialize countly with config
@@ -301,6 +316,7 @@ Countly.initWithConfig = async function (countlyConfig) {
         return;
     }
     L.d("initWithConfig, Initializing Countly");
+    warnAboutUnknownFeatures("init", countlyConfig.consents || []);
     removeSubscription("globalContentCallbackSubscription");
     if (countlyConfig.content.contentCallback) {
         _state.globalContentCallbackSubscription = eventEmitter.addListener("globalContentCallback", (data) => {
@@ -1473,6 +1489,7 @@ Countly.giveConsent = function (args) {
         L.e(`giveConsent, ${message}`);
         return message;
     }
+    warnAboutUnknownFeatures("giveConsent", features);
     CountlyNativeModule.giveConsent(features);
 };
 
@@ -1497,6 +1514,7 @@ Countly.removeConsent = function (args) {
         L.e(`removeConsent, ${message}`);
         return message;
     }
+    warnAboutUnknownFeatures("removeConsent", features);
     CountlyNativeModule.removeConsent(features);
 };
 
