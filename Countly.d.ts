@@ -967,7 +967,7 @@ declare module "countly-sdk-react-native-bridge" {
      * @param {string[] | string} args feature names, from Countly.CountlyFeatureNames
      * @return {string | void} error message or void
      */
-    export function giveConsent(args: string[] | string): string | void;
+    export function giveConsent(args: readonly string[] | string): string | void;
 
     /**
      *
@@ -977,7 +977,7 @@ declare module "countly-sdk-react-native-bridge" {
      * @param {string[] | string} args feature names, from Countly.CountlyFeatureNames
      * @return {string | void} error message or void
      */
-    export function removeConsent(args: string[] | string): string | void;
+    export function removeConsent(args: readonly string[] | string): string | void;
 
     /**
      *
