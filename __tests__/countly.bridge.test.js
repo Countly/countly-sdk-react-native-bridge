@@ -1337,9 +1337,9 @@ test('a name that is not a consent feature is reported to the log listener, also
     Countly.removeConsent(['events', 'views']);
 
     expect(warnings).toEqual([
-        '[CountlyReactNative] init, these names are not consent features and have no effect: [event]',
-        '[CountlyReactNative] giveConsent, these names are not consent features and have no effect: [clicks,scrolls]',
-        '[CountlyReactNative] removeConsent, these names are not consent features and have no effect: [crash]',
+        '[CountlyReactNative] init, these names are not in Countly.CountlyFeatureNames: [event]',
+        '[CountlyReactNative] giveConsent, these names are not in Countly.CountlyFeatureNames: [clicks,scrolls]',
+        '[CountlyReactNative] removeConsent, these names are not in Countly.CountlyFeatureNames: [crash]',
     ]);
     expect(nativeModule.giveConsent).toHaveBeenCalledWith(['clicks', 'events', 'scrolls']);
 });

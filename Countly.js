@@ -274,8 +274,8 @@ Countly.CountlyFeatureNames = Object.freeze({
 });
 
 /**
- * Warns about names that are not consent features, which the native SDKs ignore. Unlike the warning of the Android bridge,
- * this one also reaches the log listener of the app.
+ * Warns about names that Countly.CountlyFeatureNames does not have. Unlike the warning of the Android bridge, this one
+ * also reaches the log listener of the app.
  *
  * @param {string} caller name of the call, for the log line
  * @param {string[]} features names from the app
@@ -284,7 +284,7 @@ function warnAboutUnknownFeatures(caller, features) {
     const known = Object.values(Countly.CountlyFeatureNames);
     const unknown = features.filter((feature) => !known.includes(feature));
     if (unknown.length > 0) {
-        L.w(`${caller}, these names are not consent features and have no effect: [${unknown}]`);
+        L.w(`${caller}, these names are not in Countly.CountlyFeatureNames: [${unknown}]`);
     }
 }
 
