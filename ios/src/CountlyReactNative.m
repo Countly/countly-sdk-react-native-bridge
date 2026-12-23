@@ -487,8 +487,12 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
             }
         }
         feedbackFollowsStarRating = [consentNames containsObject:kCountlyRNStarRatingConsent] && ![consentNames containsObject:CLYConsentFeedback];
-        // the iOS SDK sends its consent state at init for no list, but not for an empty one
-        config.consents = consentNames.count > 0 ? [self iOSConsentsFrom:consentNames starRatingAsFeedback:YES] : nil;
+        if (consentNames.count > 0) {
+            config.consents = [self iOSConsentsFrom:consentNames starRatingAsFeedback:YES];
+        } else {
+            // the iOS SDK sends its consent state at init for no list, but not for an empty one, and the config can hold the list of an init that failed
+            config.consents = (NSArray<CLYConsent> *_Nonnull)nil;
+        }
     } else if (consents != nil) {
         CountlyRNInternalLog(@"init, consents should be a feature name or a list of feature names, skipping them");
     }
