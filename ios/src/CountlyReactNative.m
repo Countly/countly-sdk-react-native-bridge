@@ -1594,7 +1594,7 @@ RCT_EXPORT_METHOD(removeConsent : (NSArray *)arguments) {
       }
       NSArray<CLYConsent> *consents = [self iOSConsentsFrom:arguments starRatingAsFeedback:feedbackFollowsStarRating];
       if (consents.count == 0 && arguments.count > 0) {
-          CountlyRNInternalLog(@"removeConsent, iOS has no star rating consent, and the feedback consent that was given by its own name stays");
+          CountlyRNInternalLog(@"removeConsent, iOS has no star rating consent, and the feedback consent was not given through it, so nothing changes");
           return;
       }
       [Countly.sharedInstance cancelConsentForFeatures:consents];

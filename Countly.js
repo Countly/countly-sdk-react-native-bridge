@@ -253,7 +253,7 @@ Countly.TemporaryDeviceIDString = Utils.TEMPORARY_DEVICE_ID;
  * The names of the features that consent can be given for or removed from, to pass to giveConsent, removeConsent and
  * CountlyConfig.giveConsent instead of typing them.
  * On iOS, giving starRating also gives feedback, which the star rating dialog and the rating widget there follow.
- * Removing starRating takes feedback away again, unless feedback was given by its own name.
+ * Removing starRating takes feedback away again, unless feedback was given by its own name or with all consents.
  */
 Countly.CountlyFeatureNames = Object.freeze({
     sessions: "sessions",
