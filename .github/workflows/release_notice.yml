@@ -11,7 +11,7 @@ permissions:
   contents: read
 jobs:
   build:
-    name: Announce on ${{ matrix.channel }}
+    name: Announce
     # A fork has no address to send to.
     if: github.repository_owner == 'Countly'
     runs-on: ubuntu-latest
