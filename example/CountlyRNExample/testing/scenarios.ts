@@ -1121,6 +1121,49 @@ function createMetricsConsentScenario() {
 }
 
 /**
+ * Returns the consent states of the last consent request among the entries, or null when there is none.
+ */
+function findLastConsentState(entries: string[]): Record<string, boolean> | null {
+    const request = findLastRequestWithField(entries, "consent");
+    return request ? safeParseJson(request.params.consent) : null;
+}
+
+/**
+ * Scenario: the star rating consent and a name that is not a feature, given before init.
+ */
+function createStarRatingConsentScenario() {
+    return {
+        id: "star-rating-consent-before-init",
+        title: "Star Rating Consent Before Init",
+        description: "Requires consent and gives \"star-rating\" and the wrong name \"event\" at init, then checks the consent request: \"event\" is left out and star rating is given, as feedback on iOS. Removing \"star-rating\" takes it away again.",
+        async run() {
+            await haltBridgeForScenario();
+
+            // The iOS star rating dialog follows the feedback consent.
+            const starRatingState = Platform.OS === "ios" ? "feedback" : "star-rating";
+            await Countly.initWithConfig(createOfflineQueueConfig().setRequiresConsent(true).giveConsent([Countly.CountlyFeatureNames.starRating, "event"]));
+            const initQueue = await getStableRequestQueue();
+            const givenState = findLastConsentState(initQueue);
+
+            assertCondition(givenState !== null, `Expected a consent request at init, received: ${initQueue.join(" | ")}`);
+            assertCondition(givenState !== null && !("event" in givenState), `Expected "event" to be left out of the consent request, received: ${JSON.stringify(givenState)}`);
+            assertCondition(givenState !== null && givenState[starRatingState] === true, `Expected "${starRatingState}" to be given, received: ${JSON.stringify(givenState)}`);
+
+            Countly.removeConsent(Countly.CountlyFeatureNames.starRating);
+            const afterRemoveQueue = await waitForRequestGrowth(initQueue, 1);
+            const removedState = findLastConsentState(takeAppendedEntries(initQueue, afterRemoveQueue));
+
+            assertCondition(removedState !== null && removedState[starRatingState] === false, `Expected removing "star-rating" to send "${starRatingState}" as false, received: ${JSON.stringify(removedState)}`);
+
+            return {
+                summary: `"event" was left out, and "star-rating" gave and removed "${starRatingState}".`,
+                details: [`Consent at init: ${JSON.stringify(givenState)}`, `Consent after removing: ${JSON.stringify(removedState)}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
  * Scenario (Android): a handed over push token is queued without calling askForNotificationPermission first.
  */
 function createPushTokenWithoutPermissionCallScenario() {
@@ -1700,6 +1743,7 @@ const integrationScenarios = [
     createExceptionObjectScenario(),
     createJsCrashTitleScenario(),
     createMetricsConsentScenario(),
+    createStarRatingConsentScenario(),
     createPushTokenWithoutPermissionCallScenario(),
     createSessionUpdateTimerDelayScenario(),
     createSessionUpdateTimerDelayBelowOneSecondScenario(),
