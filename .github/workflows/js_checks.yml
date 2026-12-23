@@ -66,3 +66,5 @@ jobs:
           npm ci --ignore-scripts
           npx tsc -p tsconfig.types.json
           npx jest
+          node .github/scripts/check_typings.cjs
+          python3 .github/scripts/check_versions.py
