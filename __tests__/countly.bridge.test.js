@@ -1306,6 +1306,7 @@ test('giveConsent and removeConsent before init log the call name and the reason
     expect(errorSpy).toHaveBeenCalledWith("[CountlyReactNative] removeConsent, 'init' must be called before 'removeConsent'");
     expect(nativeModule.giveConsent).not.toHaveBeenCalled();
     expect(nativeModule.removeConsent).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
 });
 
 test('giveConsent and removeConsent refuse a missing list and drop entries that are not names', async () => {
