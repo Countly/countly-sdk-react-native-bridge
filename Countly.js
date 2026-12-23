@@ -1460,7 +1460,7 @@ Countly.userDataBulk.pullValue = async function (keyName, keyValue) {
 Countly.giveConsent = function (args) {
     if (!_state.isInitialized) {
         const message = "'init' must be called before 'giveConsent'";
-        L.e(`giveConsent ${message}`);
+        L.e(`giveConsent, ${message}`);
         return message;
     }
     L.d(`giveConsent, Giving consent for features: [${args}]`);
@@ -1484,7 +1484,7 @@ Countly.giveConsent = function (args) {
 Countly.removeConsent = function (args) {
     if (!_state.isInitialized) {
         const message = "'init' must be called before 'removeConsent'";
-        L.e(`removeConsent${message}`);
+        L.e(`removeConsent, ${message}`);
         return message;
     }
     L.d(`removeConsent, Removing consent for features: [${args}]`);

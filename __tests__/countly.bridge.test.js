@@ -1294,6 +1294,20 @@ test('setEventSendThreshold accepts positive whole numbers only', () => {
     expect(nativeModule.setEventSendThreshold).toHaveBeenCalledWith(['25']);
 });
 
+test('giveConsent and removeConsent before init log the call name and the reason', () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge({ platform: 'android' });
+    new CountlyConfig('https://server.count.ly', 'app-key').setLoggingEnabled(true);
+
+    expect(Countly.giveConsent(['events'])).toBe("'init' must be called before 'giveConsent'");
+    expect(Countly.removeConsent(['events'])).toBe("'init' must be called before 'removeConsent'");
+
+    expect(errorSpy).toHaveBeenCalledWith("[CountlyReactNative] giveConsent, 'init' must be called before 'giveConsent'");
+    expect(errorSpy).toHaveBeenCalledWith("[CountlyReactNative] removeConsent, 'init' must be called before 'removeConsent'");
+    expect(nativeModule.giveConsent).not.toHaveBeenCalled();
+    expect(nativeModule.removeConsent).not.toHaveBeenCalled();
+});
+
 test('giveConsent and removeConsent refuse a missing list and drop entries that are not names', async () => {
     const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge({ platform: 'android' });
     await Countly.initWithConfig(new CountlyConfig('https://server.count.ly', 'app-key'));
