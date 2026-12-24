@@ -9,6 +9,7 @@ import { Platform, NativeModules, NativeEventEmitter, TurboModuleRegistry } from
 import CountlyState from "./CountlyState.js";
 import Feedback from "./Feedback.js";
 import Event from "./Event.js";
+import SessionReplay from "./SessionReplay.js";
 import Sessions from "./Sessions.js";
 import DeviceId from "./DeviceId.js";
 import RemoteConfig from "./RemoteConfig.js";
@@ -31,6 +32,7 @@ CountlyState.eventEmitter = eventEmitter;
 Countly.feedback = new Feedback(CountlyState);
 Countly.events = new Event(CountlyState);
 Countly.sessions = new Sessions(CountlyState);
+Countly.sessionReplay = new SessionReplay(CountlyState);
 Countly.deviceId = new DeviceId(CountlyState);
 Countly.remoteConfig = new RemoteConfig(CountlyState);
 Countly.views = new Views(CountlyState);

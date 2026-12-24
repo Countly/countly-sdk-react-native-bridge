@@ -32,6 +32,47 @@ This SDK supports the following features:
 * [Performance Monitoring](https://support.count.ly/hc/en-us/articles/4734457847705-Performance)
 * [Feedback Widgets](https://support.count.ly/hc/en-us/articles/4652903481753-Feedback-Surveys-NPS-and-Ratings-)
 
+### Session Replay
+
+Session Replay (experimental) records what the screens of the app show as boxes, colors and text, never as pictures of the screen, together with touches. Typed text is never recorded. The SDK behavior settings on your server decide which recordings are made. Add its native library to the app:
+
+* Android, in `android/gradle.properties`: `countlySessionReplay=true`
+* iOS, in `ios/Podfile`, inside the app's target, followed by `pod install`:
+
+```ruby
+pod 'CountlyReactNative/SessionReplay', :path => '../node_modules/countly-sdk-react-native-bridge'
+```
+
+Turn it on and give its consent, which is needed also when consent is not required:
+
+```JS
+config.sessionReplay.enable(); // add .enableTextMasking() to record placeholders in place of every text
+config.giveConsent(["session_replay" /* and the others the app asks for */]);
+```
+
+When consent is required, the taps a Behaviour study records also need the "clicks" consent.
+
+After init, `Countly.sessionReplay.stop()` and `Countly.sessionReplay.start()` pause and resume it, and `Countly.sessionReplay.sendRecording("payment_declined")` sends the last seconds of the screen as a recording.
+
+Hide a part of a screen. With the new architecture this needs React Native 0.74 or newer:
+
+```JSX
+import { SessionReplayMask, SessionReplayBlock } from "countly-sdk-react-native-bridge/SessionReplayViews";
+
+const Card = () => (
+    <View>
+        {/* its texts become placeholders */}
+        <SessionReplayMask><Text>{cardNumber}</Text></SessionReplayMask>
+        {/* it becomes one empty box */}
+        <SessionReplayBlock><Avatar /></SessionReplayBlock>
+    </View>
+);
+```
+
+A `Modal` opens in a window of its own, so put `SessionReplayMask` or `SessionReplayBlock` inside the `Modal`, not around it.
+
+In iOS apps with React Native's old architecture, texts are recorded as empty boxes.
+
 ## Acknowledgements
 
 From 2014 to 2020 it was maintained by Trinisoft Technologies developers (trinisofttechnologies@gmail.com).

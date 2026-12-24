@@ -1,3 +1,11 @@
+## XX.XX.XX
+* Added Session Replay (experimental), which records what the screens show as boxes, colors and text, never as pictures of the screen, together with touches:
+  * It is off by default. Turn it on with `CountlyConfig.sessionReplay.enable()` and give the "session_replay" consent, which is needed also when consent is not required. `CountlyConfig.sessionReplay.enableTextMasking()` hides every text.
+  * Only apps that ask for it carry its code: add `countlySessionReplay=true` to `android/gradle.properties`, and the `SessionReplay` subspec of the `CountlyReactNative` pod to `ios/Podfile`.
+  * `Countly.sessionReplay` has `start`, `stop` and `sendRecording`.
+  * `SessionReplayMask` and `SessionReplayBlock` of the `SessionReplayViews` file of the package hide a part of a screen. Put them inside a `Modal`, not around it. With the new architecture they need React Native 0.74 or newer.
+* Mitigated an issue where the "clicks" consent was ignored in Android.
+
 ## 26.8.0
 * ! Major breaking change ! Removed these deprecated functions. The remote config replacements return a promise, and `getValue` returns `null` for a missing key:
   * `Countly.recordView`, use `Countly.views.startAutoStoppedView`

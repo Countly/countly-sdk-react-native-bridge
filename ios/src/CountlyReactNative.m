@@ -10,6 +10,7 @@
 #import "CountlyDeviceInfo.h"
 #import "CountlyPersistency.h"
 #import "CountlyPushNotifications.h"
+#import "CountlyRNSessionReplay.h"
 #import "CountlyReactNative.h"
 #import "CountlyServerConfig.h"
 
@@ -506,6 +507,10 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
         [config.sdkInternalLimits setMaxValueSizePicture:[maxValueSizePicture intValue]];
     }
     // Limits End -------------------------------------------
+    NSDictionary *sessionReplay = json[@"sessionReplay"];
+    if ([sessionReplay isKindOfClass:[NSDictionary class]]) {
+        [CountlyRNSessionReplay enableWithTextMasking:[sessionReplay[@"textMasking"] boolValue]];
+    }
     NSNumber *timerInt = json[@"setZoneTimerInterval"];
     if (timerInt != nil) {
         [config.content setZoneTimerInterval:[timerInt intValue]];
@@ -2126,6 +2131,24 @@ RCT_EXPORT_METHOD(previewContent : (NSArray *)arguments) {
 RCT_EXPORT_METHOD(exitContentZone) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [Countly.sharedInstance.content exitContentZone];
+    });
+}
+
+RCT_EXPORT_METHOD(startSessionReplay) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [CountlyRNSessionReplay start];
+    });
+}
+
+RCT_EXPORT_METHOD(stopSessionReplay) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [CountlyRNSessionReplay stop];
+    });
+}
+
+RCT_EXPORT_METHOD(sendSessionReplayRecording : (NSString *)reason resolver : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      resolve([CountlyRNSessionReplay sendRecordingWithReason:reason.length > 0 ? reason : nil]);
     });
 }
 

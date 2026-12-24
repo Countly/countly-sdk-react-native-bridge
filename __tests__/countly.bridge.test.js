@@ -80,6 +80,9 @@ function createNativeModuleMock(overrides = {}) {
         refreshContentZone: jest.fn(),
         previewContent: jest.fn(),
         exitContentZone: jest.fn(),
+        startSessionReplay: jest.fn(),
+        stopSessionReplay: jest.fn(),
+        sendSessionReplayRecording: jest.fn().mockResolvedValue('recording-id'),
         setUserData: jest.fn().mockResolvedValue(undefined),
         userData_setProperty: jest.fn().mockResolvedValue(undefined),
         userData_increment: jest.fn().mockResolvedValue(undefined),
@@ -181,6 +184,25 @@ function getNativeInitPayload(nativeModule) {
 afterEach(() => {
     jest.clearAllMocks();
     jest.resetModules();
+});
+
+test('session replay is part of the init options, and its calls reach the native module after init', async () => {
+    const { Countly, CountlyConfig, nativeModule } = loadCountlyBridge();
+    const config = new CountlyConfig('https://server.count.ly', 'app-key').giveConsent(['session_replay']);
+    config.sessionReplay.enable();
+
+    Countly.sessionReplay.stop();
+    expect(nativeModule.stopSessionReplay).not.toHaveBeenCalled();
+
+    await Countly.initWithConfig(config);
+    expect(getNativeInitPayload(nativeModule)).toMatchObject({ sessionReplay: { textMasking: false }, consents: ['session_replay'] });
+
+    Countly.sessionReplay.stop();
+    Countly.sessionReplay.start();
+    expect(nativeModule.stopSessionReplay).toHaveBeenCalledTimes(1);
+    expect(nativeModule.startSessionReplay).toHaveBeenCalledTimes(1);
+    await expect(Countly.sessionReplay.sendRecording('payment_declined')).resolves.toBe('recording-id');
+    expect(nativeModule.sendSessionReplayRecording).toHaveBeenCalledWith('payment_declined');
 });
 
 test('initWithConfig serializes 26.1.0 init options and wires the global content callback', async () => {

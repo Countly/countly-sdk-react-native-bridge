@@ -37,6 +37,7 @@ const config = new CountlyConfig("https://example.invalid", "app-key")
     })
     .setCustomCrashSegmentation({ build: "beta", attempt: 2, debug: false });
 config.apm.enableAppStartTimeTracking();
+config.sessionReplay.enable().enableTextMasking();
 config.sdkInternalLimits.setMaxKeyLength(128).setMaxValueSizePicture(2048);
 
 async function useTheSdk(): Promise<void> {
@@ -65,6 +66,10 @@ async function useTheSdk(): Promise<void> {
         await Countly.remoteConfig.getValue("color");
     }
     Countly.content.enterContentZone();
+    const recordingID: string | null = await Countly.sessionReplay.sendRecording("payment_declined");
+    if (recordingID === null) {
+        Countly.sessionReplay.start();
+    }
 }
 
 void useTheSdk();

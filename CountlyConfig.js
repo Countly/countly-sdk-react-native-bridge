@@ -4,6 +4,7 @@ import CountlyConfigApm from "./lib/configuration_interfaces/countly_config_apm.
 import CountlyConfigSDKInternalLimits from "./lib/configuration_interfaces/countly_config_limits.js";
 import CountlyConfigExp from "./lib/configuration_interfaces/countly_config_experimental.js";
 import CountlyConfigContent from "./lib/configuration_interfaces/countly_config_content.js";
+import CountlyConfigSessionReplay from "./lib/configuration_interfaces/countly_config_session_replay.js";
 /**
  * Countly SDK React Native Bridge
  * https://github.com/Countly/countly-sdk-react-native-bridge
@@ -106,6 +107,7 @@ class CountlyConfig {
         this._countlyConfigSDKLimitsInstance = new CountlyConfigSDKInternalLimits();
         this._countlyConfigExpInstance = new CountlyConfigExp();
         this._countlyConfigContentInstance = new CountlyConfigContent();
+        this._countlyConfigSessionReplayInstance = new CountlyConfigSessionReplay();
     }
 
     /**
@@ -134,6 +136,13 @@ class CountlyConfig {
      */
     get content() {
         return this._countlyConfigContentInstance;
+    }
+
+    /**
+     * Getter to get the Session Replay specific configurations
+     */
+    get sessionReplay() {
+        return this._countlyConfigSessionReplayInstance;
     }
 
     get _crashReporting() {
@@ -558,7 +567,8 @@ class CountlyConfig {
      *
      * @param {String[] | String} consents consents e.g ['location', 'sessions',
      * 'attribution', 'push', 'events', 'views', 'crashes', 'users',
-     * 'star-rating', 'apm', 'feedback', 'remote-config', 'content', 'metrics']
+     * 'star-rating', 'apm', 'feedback', 'remote-config', 'content', 'metrics',
+     * 'clicks', 'session_replay']. 'session_replay' has to be given also when consent is not required.
      */
     giveConsent(consents) {
         const features = Validate.normalizeFeatureNames(consents);
@@ -572,7 +582,8 @@ class CountlyConfig {
     }
 
     /**
-     * Method to give consent for every feature before init. It has an effect only when consent is required.
+     * Method to give consent for every feature before init. When consent is not required, it matters only for
+     * 'session_replay'.
      *
      * @returns {CountlyConfig} this
      */

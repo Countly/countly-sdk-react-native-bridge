@@ -70,6 +70,10 @@ Countly.removeDifferentAppKeysFromQueue function
 Countly.replaceAllAppKeysInQueueWithCurrentAppKey function
 Countly.sendPushToken function
 Countly.serverUrl string
+Countly.sessionReplay object
+Countly.sessionReplay.sendRecording function
+Countly.sessionReplay.start function
+Countly.sessionReplay.stop function
 Countly.sessions object
 Countly.sessions.beginSession function
 Countly.sessions.endSession function
@@ -160,6 +164,7 @@ CountlyConfig.prototype.recordDirectAttribution function
 CountlyConfig.prototype.recordIndirectAttribution function
 CountlyConfig.prototype.remoteConfigRegisterGlobalCallback function
 CountlyConfig.prototype.sdkInternalLimits undefined
+CountlyConfig.prototype.sessionReplay undefined
 CountlyConfig.prototype.setAppKey function
 CountlyConfig.prototype.setAutomaticViewTrackingExclusionList function
 CountlyConfig.prototype.setCustomCrashSegmentation function

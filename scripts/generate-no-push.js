@@ -157,6 +157,8 @@ const FILE_CHANGES = {
     "README.md": [
         replace("# Countly React Native Bridge SDK\n", "# Countly React Native Bridge SDK - No Push\n"),
         replace("* [Push Notifications](https://support.count.ly/hc/en-us/articles/4405405459225-Push-Notifications)\n", ""),
+        replace(`:path => '../node_modules/${PACKAGE_NAME}'`, `:path => '../node_modules/${NO_PUSH_PACKAGE_NAME}'`),
+        replace(`from "${PACKAGE_NAME}/SessionReplayViews"`, `from "${NO_PUSH_PACKAGE_NAME}/SessionReplayViews"`),
     ],
     "CHANGELOG.md": [noPushChangelog],
     "Countly.d.ts": [replace(`"${PACKAGE_NAME}`, `"${NO_PUSH_PACKAGE_NAME}`, 3), ...PUSH_DECLARATIONS.map(deprecate)],
