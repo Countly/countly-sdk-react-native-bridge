@@ -81,6 +81,7 @@ import com.facebook.react.bridge.WritableArray;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.WritableNativeArray;
 import com.facebook.react.bridge.WritableNativeMap;
+import com.facebook.react.bridge.UiThreadUtil;
 import com.facebook.react.modules.core.DeviceEventManagerModule;
 
 class CountlyReactException extends Exception {
@@ -162,6 +163,7 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
         Countly.CountlyFeatureNames.remoteConfig,
         Countly.CountlyFeatureNames.content,
         Countly.CountlyFeatureNames.metrics,
+        "session_replay",
         // only for "[CLY]_action" events that the app records itself, so CountlyFeatureNames in JS leaves these two out
         Countly.CountlyFeatureNames.clicks,
         Countly.CountlyFeatureNames.scrolls
@@ -754,6 +756,12 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             }
             if (_config.has("disableAutoContentTriggers") && _config.getBoolean("disableAutoContentTriggers")) {
                 config.content.disableAutoContentTriggers();
+            }
+        });
+        applyConfigStep("sessionReplay", () -> {
+            JSONObject sessionReplay = _config.optJSONObject("sessionReplay");
+            if (sessionReplay != null) {
+                SessionReplayLibrary.enable(config, sessionReplay.optBoolean("textMasking"));
             }
         });
         applyConfigStep("sdkInternalLimits", () -> {
@@ -2698,6 +2706,19 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
 
     public void refreshContentZone() {
         Countly.sharedInstance().contents().refreshContentZone();
+    }
+
+    // Session Replay works on the main thread, so its calls are made there to keep their order.
+    public void startSessionReplay() {
+        UiThreadUtil.runOnUiThread(SessionReplayLibrary::start);
+    }
+
+    public void stopSessionReplay() {
+        UiThreadUtil.runOnUiThread(SessionReplayLibrary::stop);
+    }
+
+    public void sendSessionReplayRecording(String reason, Promise promise) {
+        UiThreadUtil.runOnUiThread(() -> promise.resolve(SessionReplayLibrary.sendRecording(reason.isEmpty() ? null : reason)));
     }
 
     public void previewContent(ReadableArray args) {

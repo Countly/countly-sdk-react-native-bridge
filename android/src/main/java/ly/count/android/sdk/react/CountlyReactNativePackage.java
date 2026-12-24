@@ -1,13 +1,16 @@
 package ly.count.android.sdk.react;
 
 import androidx.annotation.Nullable;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import com.facebook.react.bridge.NativeModule;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.module.model.ReactModuleInfo;
 import com.facebook.react.module.model.ReactModuleInfoProvider;
 import com.facebook.react.TurboReactPackage;
+import com.facebook.react.uimanager.ViewManager;
 
 public class CountlyReactNativePackage extends TurboReactPackage {
 
@@ -21,6 +24,11 @@ public class CountlyReactNativePackage extends TurboReactPackage {
       }
     }
   
+    @Override
+    public List<ViewManager> createViewManagers(ReactApplicationContext reactContext) {
+      return Arrays.<ViewManager>asList(new SessionReplayMaskManager(), new SessionReplayBlockManager());
+    }
+
     @Override
     public ReactModuleInfoProvider getReactModuleInfoProvider() {
       return () -> {
