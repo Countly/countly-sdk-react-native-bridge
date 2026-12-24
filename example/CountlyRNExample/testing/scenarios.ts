@@ -976,6 +976,32 @@ function createCallsBeforeInitScenario() {
 }
 
 /**
+ * Scenario: isInitialized answers false before init and true after it.
+ */
+function createIsInitializedScenario() {
+    return {
+        id: "is-initialized-before-and-after-init",
+        title: "isInitialized Before And After Init",
+        description: "Asks isInitialized before init, as an app does to decide whether to init, then again after init, and checks the answers.",
+        async run() {
+            await haltBridgeForScenario();
+
+            const beforeInit = await Countly.isInitialized();
+            await Countly.initWithConfig(createCountlyConfig());
+            const afterInit = await Countly.isInitialized();
+
+            assertCondition(beforeInit === false, `Expected isInitialized to be false before init, received '${beforeInit}'.`);
+            assertCondition(afterInit === true, `Expected isInitialized to be true after init, received '${afterInit}'.`);
+
+            return {
+                summary: "isInitialized is false before init and true after it.",
+                details: [`Before init: ${beforeInit}`, `After init: ${afterInit}`],
+            };
+        },
+    } satisfies IntegrationScenario;
+}
+
+/**
  * Scenario: profile math refuses decimals, keeps whole numbers, and numeric profile values keep their digits.
  */
 function createUserProfileNumbersScenario() {
@@ -1696,6 +1722,7 @@ const integrationScenarios = [
     createSingleConsentScenario(),
     createAttributionShapesScenario(),
     createCallsBeforeInitScenario(),
+    createIsInitializedScenario(),
     createUserProfileNumbersScenario(),
     createExceptionObjectScenario(),
     createJsCrashTitleScenario(),

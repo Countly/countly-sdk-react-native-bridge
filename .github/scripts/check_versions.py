@@ -77,7 +77,7 @@ def main():
     if release:
         tag = version + "-np" if package["name"] == NO_PUSH_PACKAGE else version
         expect("CHANGELOG.md first heading (release tag)", "CHANGELOG.md", heading, tag, "package.json")
-    elif heading == UNRELEASED:
+    elif heading.removesuffix("-np") == UNRELEASED:
         print("  %-48s %-14s %s" % ("CHANGELOG.md first heading", heading, "not released yet"))
     else:
         expect("CHANGELOG.md first heading", "CHANGELOG.md", heading.removesuffix("-np"), version, "package.json")

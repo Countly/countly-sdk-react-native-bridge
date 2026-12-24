@@ -1517,7 +1517,7 @@ RCT_EXPORT_METHOD(recordDirectAttribution : (NSArray *)arguments) {
             CountlyRNInternalLog(@"recordDirectAttribution, the campaign type and campaign data must be texts, skipping them");
             return;
         }
-        if (CountlyCommon.sharedInstance.hasStarted) {
+        if (CountlyCommon.sharedInstance.hasStarted_) {
             [Countly.sharedInstance recordDirectAttributionWithCampaignType:campaignType andCampaignData:campaignData];
         } else {
             config.campaignType = campaignType;
@@ -1533,7 +1533,7 @@ RCT_EXPORT_METHOD(recordIndirectAttribution : (NSArray *)arguments) {
             CountlyRNInternalLog(@"recordIndirectAttribution, the attribution values must be an object of text values, skipping them");
             return;
         }
-        if (CountlyCommon.sharedInstance.hasStarted) {
+        if (CountlyCommon.sharedInstance.hasStarted_) {
             [Countly.sharedInstance recordIndirectAttribution:attributionValues];
         } else {
             config.indirectAttribution = attributionValues;
@@ -1981,7 +1981,7 @@ RCT_REMAP_METHOD(isLoggingEnabled, isLoggingEnabledWithResolver : (RCTPromiseRes
 
 RCT_REMAP_METHOD(isInitialized, isInitializedWithResolver : (RCTPromiseResolveBlock)resolve rejecter : (RCTPromiseRejectBlock)reject) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      id result = [NSNumber numberWithBool:CountlyCommon.sharedInstance.hasStarted];
+      id result = [NSNumber numberWithBool:CountlyCommon.sharedInstance.hasStarted_];
       resolve(result);
     });
 }

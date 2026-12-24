@@ -5,6 +5,7 @@
   * `Countly.sessionReplay` has `start`, `stop` and `sendRecording`.
   * `SessionReplayMask` and `SessionReplayBlock` of the `SessionReplayViews` file of the package hide a part of a screen. Put them inside a `Modal`, not around it. With the new architecture they need React Native 0.74 or newer.
 * Mitigated an issue where the "clicks" consent was ignored in Android.
+* Mitigated an issue where `Countly.isInitialized`, `Countly.recordDirectAttribution`, `Countly.recordIndirectAttribution` and a tap on a push notification logged "SDK should be started first!" in iOS before init.
 
 ## 26.8.0
 * ! Major breaking change ! Removed these deprecated functions. The remote config replacements return a promise, and `getValue` returns `null` for a missing key:
