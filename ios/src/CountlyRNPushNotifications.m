@@ -284,7 +284,7 @@ CLYUserDefaultKey const CLYPushButtonIndexKey = @"notificationBtnIndexKey";
     if ([response.actionIdentifier hasPrefix:kCountlyActionIdentifier]) {
         buttonIndex = [[response.actionIdentifier stringByReplacingOccurrencesOfString:kCountlyActionIdentifier withString:@""] integerValue];
     }
-    if (!CountlyCommon.sharedInstance.hasStarted) {
+    if (!CountlyCommon.sharedInstance.hasStarted_) {
         if (notifications == nil) {
             notifications = [[NSMutableArray alloc] init];
         }
