@@ -59,6 +59,9 @@ NSString *const kCountlyReactNativeSDKName = @"js-rnbnp-ios";
 NSString *const kCountlyReactNativeSDKName = @"js-rnb-ios";
 #endif
 
+static NSString *const kCountlyRNStarRatingConsent = @"star-rating";
+/** YES when the feedback consent was given only for "star-rating", so that removing "star-rating" takes it away again. */
+static BOOL feedbackFollowsStarRating = NO;
 static const NSTimeInterval kJSFatalEchoWindowSeconds = 5;
 static NSTimeInterval jsFatalCrashRecordedAt = 0;
 
@@ -370,6 +373,26 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
 }
 
 /**
+ * Translates consent names from JS to the iOS SDK, which has no star rating consent: its star rating dialog and rating
+ * widget follow the feedback consent.
+ *
+ * @param consents feature names from JS
+ * @param starRatingAsFeedback YES to use "feedback" for "star-rating", NO to leave "star-rating" out
+ * @return the names for the iOS SDK
+ */
+- (NSArray<CLYConsent> *)iOSConsentsFrom:(NSArray *)consents starRatingAsFeedback:(BOOL)starRatingAsFeedback {
+    if (![consents containsObject:kCountlyRNStarRatingConsent]) {
+        return consents;
+    }
+    NSMutableArray<CLYConsent> *translated = [consents mutableCopy];
+    [translated removeObject:kCountlyRNStarRatingConsent];
+    if (starRatingAsFeedback) {
+        [translated addObject:CLYConsentFeedback];
+    }
+    return translated;
+}
+
+/**
  * Converts direct attribution campaign data to the JSON text the iOS SDK expects.
  *
  * @param value campaign data as JSON text or as a dictionary
@@ -452,6 +475,7 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
         config.secretSalt = tamperingProtectionSalt;
     }
 
+    BOOL followsStarRating = feedbackFollowsStarRating;
     id consents = json[@"consents"];
     if ([consents isKindOfClass:[NSString class]]) {
         consents = @[ consents ];
@@ -463,12 +487,23 @@ RCT_REMAP_METHOD(init, params : (NSArray *)arguments initWithResolver : (RCTProm
                 [consentNames addObject:consent];
             }
         }
-        config.consents = consentNames;
+        followsStarRating = [consentNames containsObject:kCountlyRNStarRatingConsent] && ![consentNames containsObject:CLYConsentFeedback];
+        if (consentNames.count > 0) {
+            config.consents = [self iOSConsentsFrom:consentNames starRatingAsFeedback:YES];
+        } else {
+            // the iOS SDK sends its consent state at init for no list, but not for an empty one, and the config can hold the list of an init that failed
+            config.consents = (NSArray<CLYConsent> *_Nonnull)nil;
+        }
     } else if (consents != nil) {
         CountlyRNInternalLog(@"init, consents should be a feature name or a list of feature names, skipping them");
     }
     if ([json[@"enableAllConsents"] boolValue]) {
+        followsStarRating = NO;
         config.enableAllConsents = YES;
+    }
+    // a running SDK refuses the start that follows, after a JavaScript reload for example, and keeps the consents it has
+    if (!CountlyCommon.sharedInstance.hasStarted_) {
+        feedbackFollowsStarRating = followsStarRating;
     }
 
     NSString *starRatingTextMessage = [self textOrNil:json[@"starRatingTextMessage"]];
@@ -1542,7 +1577,12 @@ RCT_EXPORT_METHOD(giveConsent : (NSArray *)arguments) {
           CountlyRNInternalLog(@"giveConsent, no feature names were provided");
           return;
       }
-      [Countly.sharedInstance giveConsentForFeatures:arguments];
+      if ([arguments containsObject:CLYConsentFeedback]) {
+          feedbackFollowsStarRating = NO;
+      } else if ([arguments containsObject:kCountlyRNStarRatingConsent] && !CountlyConsentManager.sharedInstance.consentForFeedback) {
+          feedbackFollowsStarRating = YES;
+      }
+      [Countly.sharedInstance giveConsentForFeatures:[self iOSConsentsFrom:arguments starRatingAsFeedback:YES]];
     });
 }
 
@@ -1552,12 +1592,18 @@ RCT_EXPORT_METHOD(removeConsent : (NSArray *)arguments) {
           CountlyRNInternalLog(@"removeConsent, no feature names were provided");
           return;
       }
-      [Countly.sharedInstance cancelConsentForFeatures:arguments];
+      NSArray<CLYConsent> *consents = [self iOSConsentsFrom:arguments starRatingAsFeedback:feedbackFollowsStarRating];
+      if (consents.count == 0 && arguments.count > 0) {
+          CountlyRNInternalLog(@"removeConsent, iOS has no star rating consent, and the feedback consent was not given through it, so nothing changes");
+          return;
+      }
+      [Countly.sharedInstance cancelConsentForFeatures:consents];
     });
 }
 
 RCT_EXPORT_METHOD(giveAllConsent) {
     dispatch_async(dispatch_get_main_queue(), ^{
+      feedbackFollowsStarRating = NO;
       [Countly.sharedInstance giveAllConsents];
     });
 }
