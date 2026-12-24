@@ -168,6 +168,29 @@ declare module "countly-sdk-react-native-bridge" {
     export let appKey: string;
     export const TemporaryDeviceIDString: string;
     /**
+     * The names of the features that consent can be given for or removed from, to pass to giveConsent, removeConsent and
+     * CountlyConfig.giveConsent instead of typing them.
+     * On iOS, giving starRating also gives feedback, which the star rating dialog and the rating widget there follow.
+     * Removing starRating takes feedback away again, unless feedback was given by its own name or with all consents.
+     */
+    export namespace CountlyFeatureNames {
+      const sessions: "sessions";
+      const events: "events";
+      const views: "views";
+      const location: "location";
+      const crashes: "crashes";
+      const attribution: "attribution";
+      const users: "users";
+      const push: "push";
+      const starRating: "star-rating";
+      const apm: "apm";
+      const feedback: "feedback";
+      const remoteConfig: "remote-config";
+      const content: "content";
+      const metrics: "metrics";
+      const sessionReplay: "session_replay";
+    }
+    /**
      * Messaging modes for push notifications
      */
     export namespace messagingMode {
@@ -966,20 +989,20 @@ declare module "countly-sdk-react-native-bridge" {
      * Give consent for some features
      * Should be called after Countly init
      *
-     * @param {string[] | string} args list of consents
+     * @param {string[] | string} args feature names, from Countly.CountlyFeatureNames
      * @return {string | void} error message or void
      */
-    export function giveConsent(args: string[] | string): string | void;
+    export function giveConsent(args: readonly string[] | string): string | void;
 
     /**
      *
      * Remove consent for some features
      * Should be called after Countly init
      *
-     * @param {string[] | string} args list of consents
+     * @param {string[] | string} args feature names, from Countly.CountlyFeatureNames
      * @return {string | void} error message or void
      */
-    export function removeConsent(args: string[] | string): string | void;
+    export function removeConsent(args: readonly string[] | string): string | void;
 
     /**
      *
@@ -1416,10 +1439,8 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
    * Method to give consent for specific features before init
    * A single feature name is accepted as well, and entries that are not feature names are dropped.
    *
-   * @param {string[] | string} consents consents e.g ['location', 'sessions',
-   * 'attribution', 'push', 'events', 'views', 'crashes', 'users',
-   * 'star-rating', 'apm', 'feedback', 'remote-config', 'content', 'metrics',
-   * 'clicks', 'session_replay']. 'session_replay' has to be given also when consent is not required.
+   * @param {string[] | string} consents feature names, from Countly.CountlyFeatureNames.
+   * 'session_replay' has to be given also when consent is not required.
    */
     giveConsent(consents: readonly string[] | string): CountlyConfig;
 

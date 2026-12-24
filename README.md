@@ -47,7 +47,7 @@ Turn it on and give its consent, which is needed also when consent is not requir
 
 ```JS
 config.sessionReplay.enable(); // add .enableTextMasking() to record placeholders in place of every text
-config.giveConsent(["session_replay" /* and the others the app asks for */]);
+config.giveConsent([Countly.CountlyFeatureNames.sessionReplay /* and the others the app asks for */]);
 ```
 
 When consent is required, the taps a Behaviour study records also need the "clicks" consent.

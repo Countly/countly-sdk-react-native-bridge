@@ -163,8 +163,10 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
         Countly.CountlyFeatureNames.remoteConfig,
         Countly.CountlyFeatureNames.content,
         Countly.CountlyFeatureNames.metrics,
+        "session_replay",
+        // only for "[CLY]_action" events that the app records itself, so CountlyFeatureNames in JS leaves these two out
         Countly.CountlyFeatureNames.clicks,
-        "session_replay"
+        Countly.CountlyFeatureNames.scrolls
     ));
 
     public CountlyReactNativeImpl(ReactApplicationContext reactContext) {
@@ -674,7 +676,12 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
         });
         applyConfigStep("consents", () -> {
             if (_config.has("consents")) {
-                List<String> consents = optionalStringList(_config, "consents");
+                List<String> consents = new ArrayList<>();
+                for (String featureName : optionalStringList(_config, "consents")) {
+                    if (isValidConsentFeature(featureName, "add")) {
+                        consents.add(featureName);
+                    }
+                }
                 config.setConsentEnabled(consents.toArray(new String[0]));
             }
             if (_config.optBoolean("enableAllConsents", false)) {
@@ -2051,6 +2058,21 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
     // GDPR
 
     
+    /**
+     * Tells whether a name is a consent feature, and logs a warning for one that is not.
+     *
+     * @param featureName a name from the app
+     * @param action "add" or "remove", for the log line
+     * @return true when the name is a consent feature
+     */
+    private boolean isValidConsentFeature(String featureName, String action) {
+        if (validConsentFeatureNames.contains(featureName)) {
+            return true;
+        }
+        log("Not a valid consent feature to " + action + ": " + featureName, LogLevel.WARNING);
+        return false;
+    }
+
     public void giveConsent(ReadableArray featureNames) {
         if (featureNames == null) {
             log("giveConsent, no feature names were provided", LogLevel.ERROR);
@@ -2062,10 +2084,8 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                 continue;
             }
             String featureName = featureNames.getString(i);
-            if (validConsentFeatureNames.contains(featureName)) {
+            if (isValidConsentFeature(featureName, "add")) {
                 features.add(featureName);
-            } else {
-                log("Not a valid consent feature to add: " + featureName, LogLevel.DEBUG);
             }
         }
         Countly.sharedInstance().consent().giveConsent(features.toArray(new String[features.size()]));
@@ -2083,10 +2103,8 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                 continue;
             }
             String featureName = featureNames.getString(i);
-            if (validConsentFeatureNames.contains(featureName)) {
+            if (isValidConsentFeature(featureName, "remove")) {
                 features.add(featureName);
-            } else {
-                log("Not a valid consent feature to remove: " + featureName, LogLevel.DEBUG);
             }
         }
         Countly.sharedInstance().consent().removeConsent(features.toArray(new String[features.size()]));

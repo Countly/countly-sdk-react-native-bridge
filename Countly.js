@@ -14,6 +14,7 @@ import Sessions from "./Sessions.js";
 import DeviceId from "./DeviceId.js";
 import RemoteConfig from "./RemoteConfig.js";
 import Views from "./Views.js";
+import { PUSH_NOTIFICATIONS_AVAILABLE } from "./CountlyFlavor.js";
 import * as L from "./Logger.js";
 import * as Utils from "./Utils.js";
 import * as Validate from "./Validators.js";
@@ -251,6 +252,46 @@ Countly.webViewDisplayOption = { IMMERSIVE: "IMMERSIVE", SAFE_AREA: "SAFE_AREA" 
 Countly.TemporaryDeviceIDString = Utils.TEMPORARY_DEVICE_ID;
 
 /**
+ * The names of the features that consent can be given for or removed from, to pass to giveConsent, removeConsent and
+ * CountlyConfig.giveConsent instead of typing them.
+ * On iOS, giving starRating also gives feedback, which the star rating dialog and the rating widget there follow.
+ * Removing starRating takes feedback away again, unless feedback was given by its own name or with all consents.
+ */
+Countly.CountlyFeatureNames = Object.freeze({
+    sessions: "sessions",
+    events: "events",
+    views: "views",
+    location: "location",
+    crashes: "crashes",
+    attribution: "attribution",
+    users: "users",
+    // an SDK without push leaves its name out
+    ...(PUSH_NOTIFICATIONS_AVAILABLE ? { push: "push" } : {}),
+    starRating: "star-rating",
+    apm: "apm",
+    feedback: "feedback",
+    remoteConfig: "remote-config",
+    content: "content",
+    metrics: "metrics",
+    sessionReplay: "session_replay",
+});
+
+/**
+ * Warns about names that Countly.CountlyFeatureNames does not have. Unlike the warning of the Android bridge, this one
+ * also reaches the log listener of the app.
+ *
+ * @param {string} caller name of the call, for the log line
+ * @param {string[]} features names from the app
+ */
+function warnAboutUnknownFeatures(caller, features) {
+    const known = Object.values(Countly.CountlyFeatureNames);
+    const unknown = features.filter((feature) => !known.includes(feature));
+    if (unknown.length > 0) {
+        L.w(`${caller}, these names are not in Countly.CountlyFeatureNames: [${unknown}]`);
+    }
+}
+
+/**
  * Initialize Countly
  *
  * @function Countly.initWithConfig should be used to initialize countly with config
@@ -278,6 +319,7 @@ Countly.initWithConfig = async function (countlyConfig) {
         return;
     }
     L.d("initWithConfig, Initializing Countly");
+    warnAboutUnknownFeatures("init", Validate.normalizeFeatureNames(countlyConfig.consents) || []);
     removeSubscription("globalContentCallbackSubscription");
     if (countlyConfig.content.contentCallback) {
         _state.globalContentCallbackSubscription = eventEmitter.addListener("globalContentCallback", (data) => {
@@ -1434,13 +1476,13 @@ Countly.userDataBulk.pullValue = async function (keyName, keyValue) {
  * Give consent for some features
  * Should be called after Countly init
  *
- * @param {string[] | string} args list of consents
+ * @param {string[] | string} args feature names, from Countly.CountlyFeatureNames
  * @return {string | void} error message or void
  */
 Countly.giveConsent = function (args) {
     if (!_state.isInitialized) {
         const message = "'init' must be called before 'giveConsent'";
-        L.e(`giveConsent ${message}`);
+        L.e(`giveConsent, ${message}`);
         return message;
     }
     L.d(`giveConsent, Giving consent for features: [${args}]`);
@@ -1450,6 +1492,7 @@ Countly.giveConsent = function (args) {
         L.e(`giveConsent, ${message}`);
         return message;
     }
+    warnAboutUnknownFeatures("giveConsent", features);
     CountlyNativeModule.giveConsent(features);
 };
 
@@ -1458,13 +1501,13 @@ Countly.giveConsent = function (args) {
  * Remove consent for some features
  * Should be called after Countly init
  *
- * @param {string[] | string} args list of consents
+ * @param {string[] | string} args feature names, from Countly.CountlyFeatureNames
  * @return {string | void} error message or void
  */
 Countly.removeConsent = function (args) {
     if (!_state.isInitialized) {
         const message = "'init' must be called before 'removeConsent'";
-        L.e(`removeConsent${message}`);
+        L.e(`removeConsent, ${message}`);
         return message;
     }
     L.d(`removeConsent, Removing consent for features: [${args}]`);
@@ -1474,6 +1517,7 @@ Countly.removeConsent = function (args) {
         L.e(`removeConsent, ${message}`);
         return message;
     }
+    warnAboutUnknownFeatures("removeConsent", features);
     CountlyNativeModule.removeConsent(features);
 };
 
