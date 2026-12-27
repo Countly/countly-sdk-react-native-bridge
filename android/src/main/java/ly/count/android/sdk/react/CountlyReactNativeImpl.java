@@ -1234,6 +1234,8 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                     case Array:
                         object.put(key, toJSONArray(readableMap.getArray(key)));
                         break;
+                    default:
+                        break;
                 }
             }
         } catch (JSONException e) {
@@ -1264,6 +1266,8 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
                         break;
                     case Array:
                         array.put(toJSONArray(readableArray.getArray(i)));
+                        break;
+                    default:
                         break;
                 }
             }
@@ -2760,6 +2764,8 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
             case VERBOSE:
                 Log.v(TAG, message, tr);
                 break;
+            default:
+                break;
         }
     }
 
@@ -2835,16 +2841,17 @@ public class CountlyReactNativeImpl extends ReactContextBaseJavaModule implement
 
     @Override
     public void onHostResume() {
+        // required by LifecycleEventListener, the bridge has nothing to do here
     }
 
     @Override
     public void onHostPause() {
-
+        // required by LifecycleEventListener, the bridge has nothing to do here
     }
 
     @Override
     public void onHostDestroy() {
-
+        // required by LifecycleEventListener, the bridge has nothing to do here
     }
 
     public void addListener(String eventType) {
