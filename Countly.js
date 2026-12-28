@@ -206,7 +206,7 @@ function describeGlobalJSError(thrown) {
             }
 
             const matches = row.match(regExp);
-            return matches && matches.length == 8 ? `${matches[1]}${matches[2]}${matches[4]}(${matches[6]}:${matches[7]})` : row;
+            return matches && matches.length === 8 ? `${matches[1]}${matches[2]}${matches[4]}(${matches[6]}:${matches[7]})` : row;
         });
         stackArr = stackArr.join("\n");
     }
@@ -1950,7 +1950,7 @@ Countly.setCustomMetrics = async function (customMetric) {
             L.w("setCustomMetrics, " + `skipping value for key '${key.toString()}', due to unsupported data type '${typeof customMetric[key]}'`);
         }
     }
-    if (args.length != 0) {
+    if (args.length !== 0) {
         CountlyNativeModule.setCustomMetrics(args);
     }
 };

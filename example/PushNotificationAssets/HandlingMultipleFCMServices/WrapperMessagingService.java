@@ -21,11 +21,6 @@ public class WrapperMessagingService extends FirebaseMessagingService {
         messagingServices.add(new ReactNativeFirebaseMessagingService());
     }
 
-    private void addService(FirebaseMessagingService firebaseMessagingService) {
-        injectContext(firebaseMessagingService);
-        messagingServices.add(firebaseMessagingService);
-    }
-
     @Override
     public void onNewToken(String s) {
         delegate(service -> {
