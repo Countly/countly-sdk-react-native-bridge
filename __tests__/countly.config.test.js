@@ -71,6 +71,10 @@ test('CountlyConfig setters and nested interfaces persist fluent configuration',
     expect(config.content.autoContentTriggersDisabled).toBe(false);
     expect(config.content.disableAutoContentTriggers()).toBe(config.content);
 
+    expect(config.sessionReplay.enabled).toBe(false);
+    expect(config.sessionReplay.enable()).toBe(config.sessionReplay);
+    expect(config.sessionReplay.enableTextMasking()).toBe(config.sessionReplay);
+
     expect(config.sdkInternalLimits.setMaxKeyLength(64)).toBe(config.sdkInternalLimits);
     expect(config.sdkInternalLimits.setMaxValueSize(128)).toBe(config.sdkInternalLimits);
     expect(config.sdkInternalLimits.setMaxSegmentationValues(12)).toBe(config.sdkInternalLimits);
@@ -127,6 +131,8 @@ test('CountlyConfig setters and nested interfaces persist fluent configuration',
     expect(config.content.contentCallback).toBe(contentCallback);
     expect(config.content.webViewDisplayOption).toBe('SAFE_AREA');
     expect(config.content.autoContentTriggersDisabled).toBe(true);
+    expect(config.sessionReplay.enabled).toBe(true);
+    expect(config.sessionReplay.textMaskingEnabled).toBe(true);
     expect(config.sdkInternalLimits.maxKeyLength).toBe(64);
     expect(config.sdkInternalLimits.maxValueSize).toBe(128);
     expect(config.sdkInternalLimits.maxSegmentationValues).toBe(12);

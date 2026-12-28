@@ -48,6 +48,16 @@ Pod::Spec.new do |s|
     core.dependency 'React'
   end
 
+  # Session Replay is a library of its own. An app that records its screens adds this subspec to its Podfile.
+  s.subspec 'SessionReplay' do |sr|
+    sr.dependency 'CountlyReactNative/Core'
+    sr.source_files = 'ios/src/CountlySessionReplay/**/*.{h,m}', 'ios/src/SessionReplayViews/*.mm'
+    sr.public_header_files = 'ios/src/CountlySessionReplay/include/*.h'
+    sr.ios.frameworks = ['UIKit', 'WebKit']
+    # React Native 0.71+ defines it. It gives the views the headers of the new architecture.
+    install_modules_dependencies(sr) if defined?(install_modules_dependencies)
+  end
+
   s.subspec 'NotificationService' do |ns|
     ns.source_files = 'ios/src/CountlyNotificationService.{m,h}'
     ns.ios.frameworks = ['Foundation', 'UserNotifications']

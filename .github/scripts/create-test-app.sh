@@ -54,8 +54,9 @@ cat >> index.js <<EOF
 
 import Countly from '$bridge';
 import CountlyConfig from '$bridge/CountlyConfig';
+import { SessionReplayMask, SessionReplayBlock } from '$bridge/SessionReplayViews';
 
-global.countlyBuildCheck = [Countly, CountlyConfig];
+global.countlyBuildCheck = [Countly, CountlyConfig, SessionReplayMask, SessionReplayBlock];
 EOF
 
 install_flags="--no-audit --no-fund"

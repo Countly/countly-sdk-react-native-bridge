@@ -559,6 +559,21 @@ public class CountlyReactNative extends ReactContextBaseJavaModule {
     }
 
     @ReactMethod
+    public void startSessionReplay() {
+        this.impl.startSessionReplay();
+    }
+
+    @ReactMethod
+    public void stopSessionReplay() {
+        this.impl.stopSessionReplay();
+    }
+
+    @ReactMethod
+    public void sendSessionReplayRecording(String reason, Promise promise) {
+        this.impl.sendSessionReplayRecording(reason, promise);
+    }
+
+    @ReactMethod
     public void previewContent(ReadableArray args) {
         this.impl.previewContent(args);
     }

@@ -10,6 +10,7 @@ Countly.CountlyFeatureNames.location string
 Countly.CountlyFeatureNames.metrics string
 Countly.CountlyFeatureNames.push string
 Countly.CountlyFeatureNames.remoteConfig string
+Countly.CountlyFeatureNames.sessionReplay string
 Countly.CountlyFeatureNames.sessions string
 Countly.CountlyFeatureNames.starRating string
 Countly.CountlyFeatureNames.users string
@@ -85,6 +86,10 @@ Countly.removeDifferentAppKeysFromQueue function
 Countly.replaceAllAppKeysInQueueWithCurrentAppKey function
 Countly.sendPushToken function
 Countly.serverUrl string
+Countly.sessionReplay object
+Countly.sessionReplay.sendRecording function
+Countly.sessionReplay.start function
+Countly.sessionReplay.stop function
 Countly.sessions object
 Countly.sessions.beginSession function
 Countly.sessions.endSession function
@@ -175,6 +180,7 @@ CountlyConfig.prototype.recordDirectAttribution function
 CountlyConfig.prototype.recordIndirectAttribution function
 CountlyConfig.prototype.remoteConfigRegisterGlobalCallback function
 CountlyConfig.prototype.sdkInternalLimits undefined
+CountlyConfig.prototype.sessionReplay undefined
 CountlyConfig.prototype.setAppKey function
 CountlyConfig.prototype.setAutomaticViewTrackingExclusionList function
 CountlyConfig.prototype.setCustomCrashSegmentation function

@@ -115,6 +115,9 @@ export interface Spec extends TurboModule {
     refreshContentZone(): void;
     previewContent(args: Array<string>): void;
     exitContentZone(): void;
+    startSessionReplay(): void;
+    stopSessionReplay(): void;
+    sendSessionReplayRecording(reason: string): Promise<string | null>;
     setID(newDeviceID: string): void;
     setCustomMetrics(args: Array<UnsafeObject>): void;
     addListener: (eventType: string) => void;

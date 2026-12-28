@@ -42,7 +42,7 @@ grep -q "RUN_CLANG_STATIC_ANALYZER" "$app/ios/Podfile"
 # .plist.scan files next to them are its own binary records.
 echo "Analyzer reports:"
 find "$raw/out" -type f -name '*.plist' | sed "s#^$raw/out/##"
-find "$raw/out" -type f \( -name 'CountlyReactNative.plist' -o -name 'CountlyRNPushNotifications.plist' \) | while read -r report; do
+find "$raw/out" -type f \( -name 'CountlyReactNative.plist' -o -name 'CountlyRNPushNotifications.plist' -o -name 'CountlyRNSessionReplay.plist' \) | while read -r report; do
   cp "$report" "$sarif/$(basename "${report%.*}").sarif"
 done
 ls -l "$sarif"

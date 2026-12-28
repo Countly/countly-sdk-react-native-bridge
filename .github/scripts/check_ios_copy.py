@@ -24,6 +24,9 @@ BRIDGE_FILES = {
     "CountlyReactNative.m",
     "CountlyRNPushNotifications.h",
     "CountlyRNPushNotifications.m",
+    "CountlyRNSessionReplay.h",
+    "CountlyRNSessionReplay.m",
+    "SessionReplayViews/CountlyRNSessionReplayViews.mm",
 }
 NOT_COPIED = re.compile(r"^(\.|api/)")
 

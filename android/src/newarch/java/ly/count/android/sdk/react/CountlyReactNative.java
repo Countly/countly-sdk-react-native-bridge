@@ -638,6 +638,21 @@ public class CountlyReactNative extends NativeCountlyReactNativeSpec {
     }
 
     @Override
+    public void startSessionReplay() {
+        this.impl.startSessionReplay();
+    }
+
+    @Override
+    public void stopSessionReplay() {
+        this.impl.stopSessionReplay();
+    }
+
+    @Override
+    public void sendSessionReplayRecording(String reason, Promise promise) {
+        this.impl.sendSessionReplayRecording(reason, promise);
+    }
+
+    @Override
     public void previewContent(ReadableArray args) {
         this.impl.previewContent(args);
     }

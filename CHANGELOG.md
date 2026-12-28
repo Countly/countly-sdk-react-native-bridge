@@ -1,5 +1,10 @@
 ## XX.XX.XX
 * ! Minor breaking change ! In iOS, giving the "star-rating" consent now also gives the "feedback" consent, which the star rating dialog and the rating widget follow there. Removing "star-rating" takes "feedback" away again, unless the app gave "feedback" by its own name or gave all consents.
+* Added Session Replay (experimental), which records what the screens show as boxes, colors and text, never as pictures of the screen, together with touches:
+  * It is off by default. Turn it on with `CountlyConfig.sessionReplay.enable()` and give the "session_replay" consent, which is needed also when consent is not required. `CountlyConfig.sessionReplay.enableTextMasking()` hides every text.
+  * Only apps that ask for it carry its code: add `countlySessionReplay=true` to `android/gradle.properties`, and the `SessionReplay` subspec of the `CountlyReactNative` pod to `ios/Podfile`.
+  * `Countly.sessionReplay` has `start`, `stop` and `sendRecording`.
+  * `SessionReplayMask` and `SessionReplayBlock` of the `SessionReplayViews` file of the package hide a part of a screen. Put them inside a `Modal`, not around it. With the new architecture they need React Native 0.74 or newer.
 * Added `Countly.CountlyFeatureNames`, the consent feature names as constants to pass to `giveConsent`, `removeConsent` and `CountlyConfig.giveConsent`.
 * Mitigated an issue where, in Android, a name that is not a consent feature given to `CountlyConfig.giveConsent` was sent to the server as a consent. It is now dropped with a warning.
 * Mitigated an issue where, in Android, `giveConsent` and `removeConsent` refused "clicks" and "scrolls", which `CountlyConfig.giveConsent` accepts.

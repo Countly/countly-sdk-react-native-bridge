@@ -188,6 +188,7 @@ declare module "countly-sdk-react-native-bridge" {
       const remoteConfig: "remote-config";
       const content: "content";
       const metrics: "metrics";
+      const sessionReplay: "session_replay";
     }
     /**
      * Messaging modes for push notifications
@@ -491,6 +492,29 @@ declare module "countly-sdk-react-native-bridge" {
        * Opt out user from the content fetching and updates
        */
       export function exitContentZone(): void;
+    }
+
+    /**
+     * Countly Session Replay Module. This is an experimental feature and it can have breaking changes.
+     * It needs `CountlyConfig.sessionReplay.enable()` and the native Session Replay library in the app.
+     */
+    export namespace sessionReplay {
+      /**
+       * Lets Session Replay record again after `stop`. It records by itself after init, so this is only needed after a `stop` call.
+       */
+      export function start(): void;
+
+      /**
+       * Stops recording until `start` is called. Recordings in progress are closed and sent.
+       */
+      export function stop(): void;
+
+      /**
+       * Sends the last seconds of the screen as a recording.
+       * @param {string} [reason] - a short name for why the recording is sent, shown with it on the dashboard
+       * @returns {Promise<string | null>} ID of the recording, or `null` when nothing is recorded now or the daily limit is reached
+       */
+      export function sendRecording(reason?: string): Promise<string | null>;
     }
 
     /**
@@ -1228,6 +1252,22 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
     disableAutoContentTriggers(): this;
   }
 
+  interface sessionReplay {
+    /**
+     * This is an experimental feature and it can have breaking changes.
+     * Turns Session Replay on. It records what the screens show as boxes, colors and text, never as pictures of the screen,
+     * together with touches, and never what is typed. The app has to include the native Session Replay library, and the "session_replay" consent
+     * has to be given, also when consent is not required.
+     */
+    enable(): this;
+
+    /**
+     * Records placeholders in place of every text on the screen. To hide only a part of a screen, wrap it in
+     * `SessionReplayMask` or `SessionReplayBlock` of the package's `SessionReplayViews` file.
+     */
+    enableTextMasking(): this;
+  }
+
   /**
    *
    * This class holds APM specific configurations to be used with 
@@ -1337,6 +1377,11 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
     content: content;
 
     /**
+     * getter for Session Replay features
+     */
+    sessionReplay: sessionReplay;
+
+    /**
    * Method to set the server url
    *
    * @param {string} serverURL server url
@@ -1394,7 +1439,8 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
    * Method to give consent for specific features before init
    * A single feature name is accepted as well, and entries that are not feature names are dropped.
    *
-   * @param {string[] | string} consents feature names, from Countly.CountlyFeatureNames
+   * @param {string[] | string} consents feature names, from Countly.CountlyFeatureNames.
+   * 'session_replay' has to be given also when consent is not required.
    */
     giveConsent(consents: readonly string[] | string): CountlyConfig;
 
@@ -1617,7 +1663,8 @@ declare module "countly-sdk-react-native-bridge/CountlyConfig" {
     setRequestDropAgeHours(dropAgeHours: number): CountlyConfig;
 
     /**
-     * Method to give consent for every feature before init. It has an effect only when consent is required.
+     * Method to give consent for every feature before init. When consent is not required, it matters only for
+     * 'session_replay'.
      */
     giveAllConsents(): CountlyConfig;
 

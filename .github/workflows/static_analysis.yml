@@ -10,6 +10,8 @@ on:
       - 'android/**'
       - 'ios/src/CountlyReactNative.*'
       - 'ios/src/CountlyRNPushNotifications.*'
+      - 'ios/src/CountlyRNSessionReplay.*'
+      - 'ios/src/SessionReplayViews/**'
       - 'CountlyReactNative.podspec'
       - 'package.json'
       - '.github/scripts/create-test-app.sh'

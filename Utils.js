@@ -223,6 +223,12 @@ function configToJson(config) {
             json.disableAutoContentTriggers = true;
             L.i("init configuration, Disabled auto content triggers");
         }
+        if (config.sessionReplay.enabled) {
+            json.sessionReplay = { textMasking: config.sessionReplay.textMaskingEnabled };
+            L.i(`init configuration, Enabled session replay, text masking: ${config.sessionReplay.textMaskingEnabled}`);
+        } else if (config.sessionReplay.textMaskingEnabled) {
+            L.w("init configuration, session replay text masking is set but session replay is not enabled, call 'sessionReplay.enable()' too");
+        }
         if (config._disableIntentRedirectionCheck) {
             json.disableAdditionalIntentRedirectionChecks = true;
             L.i("init configuration, Disabled additional intent redirection checks");
