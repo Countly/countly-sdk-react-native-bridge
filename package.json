@@ -55,7 +55,7 @@
     },
     "devDependencies": {
         "@babel/core": "^7.23.3",
-        "@babel/preset-env": "^7.23.9",
+        "@babel/preset-env": "^8.1.5",
         "@babel/runtime": "7.29.16",
         "@tsconfig/react-native": "3.0.2",
         "@types/jest": "^29.5.8",
